@@ -1308,7 +1308,7 @@ def test_insert_all_empty_list(fresh_db):
 def test_insert_all_empty_truncate(tmp_path, records, truncate):
     db_path = tmp_path / "items.db"
     db = Database(db_path)
-    table = db["items"].insert({"id": 1, "name": "old"}, pk="id")
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
     table.create_index(["name"])
     schema, indexes = table.schema, table.indexes
 
@@ -1325,7 +1325,7 @@ def test_insert_all_empty_truncate(tmp_path, records, truncate):
 @pytest.mark.parametrize("records", ([], iter(()), [["id", "name"]]))
 def test_insert_all_empty_truncate_missing_table(tmp_path, records):
     db = Database(tmp_path / "items.db")
-    table = db["items"]
+    table = db.table("items")
     assert table.insert_all(records, truncate=True) is table
     assert not table.exists()
 
@@ -1341,7 +1341,7 @@ def test_insert_all_empty_truncate_missing_table(tmp_path, records):
 )
 def test_insert_all_truncate_invalid_input(tmp_path, records, error):
     db = Database(tmp_path / "items.db")
-    table = db["items"].insert({"id": 1, "name": "old"}, pk="id")
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
     with pytest.raises(error):
         table.insert_all(records, truncate=True)
     assert list(table.rows) == [{"id": 1, "name": "old"}]

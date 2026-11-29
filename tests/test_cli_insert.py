@@ -376,7 +376,7 @@ def test_insert_truncate(db_path):
 def test_insert_truncate_empty(tmp_path, input, options):
     db_path = str(tmp_path / "items.db")
     db = Database(db_path)
-    table = db["items"].insert({"id": 1, "name": "old"}, pk="id")
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
     table.create_index(["name"])
     schema, indexes = table.schema, table.indexes
     db.close()
@@ -386,9 +386,9 @@ def test_insert_truncate_empty(tmp_path, input, options):
     )
     assert result.exit_code == 0, result.output
     with Database(db_path) as reopened:
-        assert list(reopened["items"].rows) == []
-        assert reopened["items"].schema == schema
-        assert reopened["items"].indexes == indexes
+        assert list(reopened.table("items").rows) == []
+        assert reopened.table("items").schema == schema
+        assert reopened.table("items").indexes == indexes
 
 
 def test_insert_alter(db_path, tmpdir):
