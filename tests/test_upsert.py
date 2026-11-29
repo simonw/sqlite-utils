@@ -287,6 +287,8 @@ def test_upsert_all_mixed_columns_with_hash_id(use_old_upsert):
 
 
 def test_upsert_all_homogeneous_batch_is_single_query(fresh_db):
+    if not fresh_db.supports_on_conflict:
+        pytest.skip("Needs SQLite 3.24+ for INSERT ... ON CONFLICT")
     table = fresh_db.table("dogs")
     table.insert({"id": 1, "name": "Cleo"}, pk="id")
     queries = table.build_insert_queries_and_params(
