@@ -4789,7 +4789,7 @@ class Table(Queryable):
                 raise ValueError(
                     "When using list-based iteration, the first yielded value must be a list of column name strings"
                 )
-            column_names = cast(list[str], list(first_record))
+            column_names = list(first_record)
             all_columns = column_names
             num_columns = len(column_names)
             # Get the actual first data record
