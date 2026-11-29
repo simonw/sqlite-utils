@@ -308,6 +308,22 @@ def test_transform_remove_a_not_null(fresh_db):
     )
 
 
+def test_transform_not_null_false_leaves_nullable_column_nullable(fresh_db):
+    # not_null={"col": False} on a column that was already nullable
+    # used to add NOT NULL to it
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo", "age": None}, pk="id")
+    dogs.transform(not_null={"age": False})
+    assert dogs.schema == (
+        'CREATE TABLE "dogs" (\n'
+        '   "id" INTEGER PRIMARY KEY,\n'
+        '   "name" TEXT,\n'
+        '   "age" TEXT\n'
+        ")"
+    )
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo", "age": None}]
+
+
 @pytest.mark.parametrize("not_null", [{"age"}, {"age": True}])
 def test_transform_add_not_null_with_rename(fresh_db, not_null):
     dogs = fresh_db.table("dogs")
@@ -1088,6 +1104,44 @@ def test_transform_preserves_column_unique_collation(fresh_db):
     assert 'UNIQUE ("full_name" COLLATE "NOCASE")' in people.schema
     with pytest.raises(sqlite3.IntegrityError):
         people.insert({"id": 2, "full_name": "cleo"})
+
+
+def test_transform_preserves_column_collation(fresh_db):
+    fresh_db.execute("""
+        CREATE TABLE people (
+            id INTEGER PRIMARY KEY,
+            name TEXT COLLATE NOCASE NOT NULL,
+            code TEXT COLLATE RTRIM,
+            age INTEGER
+        )
+    """)
+    people = fresh_db.table("people")
+    people.insert({"id": 1, "name": "Cleo", "code": "a", "age": 5})
+
+    people.transform(types={"age": str})
+
+    assert '"name" TEXT COLLATE "NOCASE" NOT NULL' in people.schema
+    assert '"code" TEXT COLLATE "RTRIM"' in people.schema
+    assert people.columns_dict["age"] is str
+    assert fresh_db.execute(
+        "select count(*) from people where name = 'cleo'"
+    ).fetchone() == (1,)
+
+
+def test_transform_collation_follows_renamed_column_and_drop(fresh_db):
+    fresh_db.execute("""
+        CREATE TABLE people (
+            id INTEGER PRIMARY KEY,
+            name TEXT COLLATE NOCASE,
+            nickname TEXT COLLATE NOCASE
+        )
+    """)
+    people = fresh_db.table("people")
+
+    people.transform(rename={"name": "full_name"}, drop={"nickname"})
+
+    assert '"full_name" TEXT COLLATE "NOCASE"' in people.schema
+    assert "nickname" not in people.schema
 
 
 def test_transform_drops_entire_composite_unique_constraint(fresh_db):
