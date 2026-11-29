@@ -308,6 +308,22 @@ def test_transform_remove_a_not_null(fresh_db):
     )
 
 
+def test_transform_not_null_false_leaves_nullable_column_nullable(fresh_db):
+    # not_null={"col": False} on a column that was already nullable
+    # used to add NOT NULL to it
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo", "age": None}, pk="id")
+    dogs.transform(not_null={"age": False})
+    assert dogs.schema == (
+        'CREATE TABLE "dogs" (\n'
+        '   "id" INTEGER PRIMARY KEY,\n'
+        '   "name" TEXT,\n'
+        '   "age" TEXT\n'
+        ")"
+    )
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo", "age": None}]
+
+
 @pytest.mark.parametrize("not_null", [{"age"}, {"age": True}])
 def test_transform_add_not_null_with_rename(fresh_db, not_null):
     dogs = fresh_db.table("dogs")
