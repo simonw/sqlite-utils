@@ -5489,7 +5489,11 @@ class Table(Queryable):
             total_rows = db[table].count
 
         def truncate(value):
-            if value_truncate is None or isinstance(value, (float, int)):
+            if (
+                value_truncate is None
+                or value is None
+                or isinstance(value, (float, int))
+            ):
                 return value
             value = str(value)
             if len(value) > value_truncate:
@@ -5509,7 +5513,23 @@ class Table(Queryable):
         ).fetchone()[0]
         most_common_results = None
         least_common_results = None
-        if num_distinct == 1:
+
+        def sort_key(pair):
+            # Break ties on count using SQLite's ordering of types - null,
+            # then numbers, then text, then blobs - so that values of
+            # different types never need to be compared with each other
+            value, count = pair
+            if value is None:
+                return (count, 0)
+            if isinstance(value, (int, float)):
+                return (count, 1, value)
+            if isinstance(value, str):
+                return (count, 2, value)
+            return (count, 3, value)
+
+        # count(distinct) does not count null, but group by gives it a group
+        num_groups = num_distinct + (1 if num_null else 0)
+        if num_distinct == 1 and num_null == 0:
             value = db.execute(
                 f"select {column_quoted} from {table_quoted} limit 1"
             ).fetchone()[0]
@@ -5529,9 +5549,9 @@ class Table(Queryable):
                             f"limit {common_limit}"
                         ).fetchall()
                     ]
-                    most_common_results.sort(key=lambda p: (p[1], p[0]), reverse=True)
+                    most_common_results.sort(key=sort_key, reverse=True)
             if least_common:
-                if num_distinct <= common_limit:
+                if num_groups <= common_limit:
                     # No need to run the query if it will just return the results in reverse order
                     least_common_results = None
                 else:
@@ -5544,7 +5564,7 @@ class Table(Queryable):
                             f"limit {common_limit}"
                         ).fetchall()
                     ]
-                    least_common_results.sort(key=lambda p: (p[1], p[0]))
+                    least_common_results.sort(key=sort_key)
         return ColumnDetails(
             self.name,
             column,
