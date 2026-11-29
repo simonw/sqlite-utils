@@ -8,8 +8,9 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.platform }}
-    continue-on-error: true
     strategy:
+      # Run every SQLite version even if one fails, but still fail the workflow
+      fail-fast: false
       matrix:
         platform: [ubuntu-latest]
         python-version: ["3.10"]
