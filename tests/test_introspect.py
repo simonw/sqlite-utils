@@ -46,9 +46,17 @@ def test_detect_fts(existing_db):
 
 
 @pytest.mark.parametrize("reverse_order", (True, False))
-def test_detect_fts_similar_tables(fresh_db, reverse_order):
+@pytest.mark.parametrize(
+    "table1,table2",
+    [
+        ("demo", "demo2"),
+        ("demo_1", "demoX1"),
+        ("demo%1", "demoXX1"),
+        (r"demo\_1", r"demo\X1"),
+    ],
+)
+def test_detect_fts_similar_tables(fresh_db, reverse_order, table1, table2):
     # https://github.com/simonw/sqlite-utils/issues/434
-    table1, table2 = ("demo", "demo2")
     if reverse_order:
         table1, table2 = table2, table1
 
@@ -60,6 +68,15 @@ def test_detect_fts_similar_tables(fresh_db, reverse_order):
     )
     assert fresh_db.table(table1).detect_fts() == f"{table1}_fts"
     assert fresh_db.table(table2).detect_fts() == f"{table2}_fts"
+
+
+def test_detect_fts_legacy_bracket_quoted_wildcard(fresh_db):
+    fresh_db["demoX1"].insert({"title": "Other"}).enable_fts(["title"])
+    fresh_db["demo_1"].insert({"title": "Hello"})
+    fresh_db.execute(
+        'CREATE VIRTUAL TABLE "demo_1_fts" USING FTS4(title, content=[demo_1])'
+    )
+    assert fresh_db["demo_1"].detect_fts() == "demo_1_fts"
 
 
 def test_tables(existing_db):
@@ -235,7 +252,8 @@ def test_checks_nonexistent_and_virtual_tables(fresh_db):
     assert fresh_db.table("searchable_fts").checks == []
 
 
-def test_triggers_and_triggers_dict(fresh_db):
+@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
+def test_triggers_and_triggers_dict(fresh_db, fts_version):
     assert [] == fresh_db.triggers
     authors = fresh_db.table("authors")
     authors.insert_all(
@@ -250,13 +268,15 @@ def test_triggers_and_triggers_dict(fresh_db):
     assert fresh_db.table("other").triggers == []
     assert fresh_db.triggers_dict == {}
     authors.enable_fts(
-        ["name", "famous_works"], fts_version="FTS4", create_triggers=True
+        ["name", "famous_works"], fts_version=fts_version, create_triggers=True
     )
     expected_triggers = {
         ("authors_ai", "authors"),
         ("authors_ad", "authors"),
         ("authors_au", "authors"),
     }
+    if fts_version == "FTS4":
+        expected_triggers.add(("authors_bu", "authors"))
     assert expected_triggers == {(t.name, t.table) for t in fresh_db.triggers}
     assert expected_triggers == {
         (t.name, t.table) for t in fresh_db.table("authors").triggers
@@ -278,6 +298,26 @@ def test_triggers_and_triggers_dict(fresh_db):
             '  INSERT INTO "authors_fts" (rowid, "name", "famous_works") VALUES (new.rowid, new."name", new."famous_works");\nEND'
         ),
     }
+    if fts_version == "FTS4":
+        expected_triggers.update(
+            {
+                "authors_ad": (
+                    'CREATE TRIGGER "authors_ad" BEFORE DELETE ON "authors" BEGIN\n'
+                    '  DELETE FROM "authors_fts" WHERE rowid = old.rowid;\n'
+                    "END"
+                ),
+                "authors_bu": (
+                    'CREATE TRIGGER "authors_bu" BEFORE UPDATE ON "authors" BEGIN\n'
+                    '  DELETE FROM "authors_fts" WHERE rowid = old.rowid;\n'
+                    "END"
+                ),
+                "authors_au": (
+                    'CREATE TRIGGER "authors_au" AFTER UPDATE ON "authors" BEGIN\n'
+                    '  INSERT INTO "authors_fts" (rowid, "name", "famous_works") VALUES (new.rowid, new."name", new."famous_works");\n'
+                    "END"
+                ),
+            }
+        )
     assert authors.triggers_dict == expected_triggers
     assert fresh_db.table("other").triggers == []
     assert fresh_db.table("other").triggers_dict == {}

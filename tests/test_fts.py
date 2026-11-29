@@ -51,6 +51,19 @@ def test_enable_fts(fresh_db):
     assert [] == list(table.search("bar"))
 
 
+@pytest.mark.parametrize("create_triggers", [True, False])
+def test_enable_fts_columns_iterator(fresh_db, create_triggers):
+    # columns is typed Iterable[str], so a one-shot iterator has to work
+    table = fresh_db.table("searchable")
+    table.insert_all(search_records)
+    table.enable_fts(iter(["text", "country"]), create_triggers=create_triggers)
+    assert [row["rowid"] for row in table.search("tanuki")] == [1]
+    assert [row["rowid"] for row in table.search("usa")] == [2]
+    if create_triggers:
+        table.insert({"text": "kitsune", "country": "Japan", "not_searchable": "x"})
+        assert [row["rowid"] for row in table.search("kitsune")] == [3]
+
+
 def test_enable_fts_escape_table_names(fresh_db):
     # Table names with restricted chars are handled correctly.
     # colons and dots are restricted characters for table names.
@@ -96,6 +109,16 @@ def test_search_duplicate_columns_are_deduped(fresh_db):
             "text": "tanuki are running tricksters",
             "text_2": "tanuki are running tricksters",
         }
+    ]
+
+
+def test_search_columns_accepts_iterator(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/942
+    table = fresh_db.table("t")
+    table.insert_all(search_records)
+    table.enable_fts(["text", "country"])
+    assert list(table.search("tanuki", columns=iter(["text", "country"]))) == [
+        {"text": "tanuki are running tricksters", "country": "Japan"}
     ]
 
 
@@ -317,6 +340,135 @@ def test_enable_fts_with_triggers(fresh_db):
         }
     ]
     assert [] == list(table.search("bar"))
+
+
+@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
+def test_fts_triggers_keep_updates_and_deletes_in_sync(fresh_db, fts_version):
+    table_name = "notes '100%'"
+    if fts_version == "FTS5" and fresh_db.sqlite_version < (3, 24, 0):
+        # SQLite 3.23.1 does not quote the table name when it builds the
+        # query for "order by rank", so FTS5 search fails with a syntax
+        # error for any table name that needs quoting
+        table_name = "notes"
+    table = fresh_db.table(table_name)
+    table.insert({"id": 1, "text": "alpha", "country": "Japan"}, pk="id")
+    table.enable_fts(["text", "country"], fts_version=fts_version, create_triggers=True)
+
+    table.insert({"id": 2, "text": "otter", "country": "Canada"})
+    assert [row["id"] for row in table.search("otter")] == [2]
+    table.update(1, {"text": "beta", "country": "Iceland"})
+    assert list(table.search("alpha")) == []
+    assert [row["id"] for row in table.search("beta")] == [1]
+    assert list(table.search("Japan")) == []
+    assert [row["id"] for row in table.search("Iceland")] == [1]
+    table.delete(2)
+    assert list(table.search("otter")) == []
+
+    table.disable_fts()
+    assert not table.triggers
+    table.update(1, {"text": "gamma"})
+    table.delete(1)
+
+
+def test_fts4_replace_with_same_configuration_preserves_index(fresh_db):
+    table = fresh_db.table("notes")
+    table.insert({"id": 1, "text": "alpha"}, pk="id")
+    table.enable_fts(["text"], fts_version="FTS4", create_triggers=True)
+    triggers = {trigger.name for trigger in table.triggers}
+    assert triggers == {"notes_ai", "notes_ad", "notes_bu", "notes_au"}
+
+    table.enable_fts(["text"], fts_version="FTS4", create_triggers=True, replace=True)
+    assert {trigger.name for trigger in table.triggers} == triggers
+    table.update(1, {"text": "beta"})
+    assert list(table.search("alpha")) == []
+    assert [row["id"] for row in table.search("beta")] == [1]
+
+
+def test_fts4_trigger_tracks_changed_rowid(fresh_db):
+    table = fresh_db.table("notes")
+    table.insert({"id": 1, "text": "alpha"}, pk="id")
+    table.enable_fts(["text"], fts_version="FTS4", create_triggers=True)
+
+    table.update(1, {"id": 2, "text": "beta"})
+    assert list(table.search("alpha")) == []
+    assert [row["id"] for row in table.search("beta")] == [2]
+    table.delete(2)
+    assert list(table.search("beta")) == []
+
+
+def test_replace_switches_fts_versions_with_triggers(fresh_db):
+    table = fresh_db.table("notes")
+    table.insert({"id": 1, "text": "alpha"}, pk="id")
+    table.enable_fts(["text"], fts_version="FTS4", create_triggers=True)
+
+    table.enable_fts(["text"], fts_version="FTS5", create_triggers=True, replace=True)
+    assert {trigger.name for trigger in table.triggers} == {
+        "notes_ai",
+        "notes_ad",
+        "notes_au",
+    }
+    table.update(1, {"text": "beta"})
+    assert list(table.search("alpha")) == []
+    assert [row["id"] for row in table.search("beta")] == [1]
+
+    table.enable_fts(["text"], fts_version="FTS4", create_triggers=True, replace=True)
+    assert {trigger.name for trigger in table.triggers} == {
+        "notes_ai",
+        "notes_ad",
+        "notes_bu",
+        "notes_au",
+    }
+    table.update(1, {"text": "gamma"})
+    assert list(table.search("beta")) == []
+    assert [row["id"] for row in table.search("gamma")] == [1]
+
+
+def test_disable_fts_keeps_triggers_for_similarly_named_table(fresh_db):
+    first = fresh_db.table("notes_%")
+    other = fresh_db.table("notes_123")
+    first.insert({"text": "first"})
+    other.insert({"text": "second"})
+    first.enable_fts(["text"], fts_version="FTS4", create_triggers=True)
+    other.enable_fts(["text"], fts_version="FTS4", create_triggers=True)
+    other_triggers = {trigger.name for trigger in other.triggers}
+
+    first.disable_fts()
+    assert not first.triggers
+    assert {trigger.name for trigger in other.triggers} == other_triggers
+    other.insert({"text": "third"})
+    assert len(list(other.search("third"))) == 1
+
+
+@pytest.mark.parametrize("create_triggers", [True, False])
+def test_fts4_replace_migrates_legacy_triggers(fresh_db, create_triggers):
+    table = fresh_db.table("notes")
+    table.insert({"id": 1, "text": "alpha"}, pk="id")
+    table.enable_fts(["text"], fts_version="FTS4")
+    # Recreate the three FTS5-style triggers generated by older versions.
+    fresh_db.executescript("""
+        CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN
+          INSERT INTO "notes_fts" (rowid, text) VALUES (new.rowid, new.text);
+        END;
+        CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
+          INSERT INTO "notes_fts" (notes_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+        END;
+        CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
+          INSERT INTO "notes_fts" (notes_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+          INSERT INTO "notes_fts" (rowid, text) VALUES (new.rowid, new.text);
+        END;
+    """)
+
+    table.enable_fts(
+        ["text"], fts_version="FTS4", create_triggers=create_triggers, replace=True
+    )
+    expected = (
+        {"notes_ai", "notes_ad", "notes_bu", "notes_au"} if create_triggers else set()
+    )
+    assert {trigger.name for trigger in table.triggers} == expected
+    table.update(1, {"text": "beta"})
+    if create_triggers:
+        assert list(table.search("alpha")) == []
+        assert [row["id"] for row in table.search("beta")] == [1]
 
 
 @pytest.mark.parametrize("create_triggers", [True, False])
