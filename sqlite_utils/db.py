@@ -2205,15 +2205,14 @@ class Queryable:
             key=lambda column: column.is_pk,
         )
         pks = [column.name for column in pk_columns]
-        select_parts = [quote_identifier(column.name) for column in self.columns]
+        select = "*"
         if not pks:
             # rowid is left unquoted: it is not a real column, and SQLite
             # turns a double-quoted identifier that does not resolve into a
             # string literal - on a view that would silently select the
             # string 'rowid' instead of raising an error
-            select_parts.insert(0, "rowid")
+            select = "rowid, *"
             pks = ["rowid"]
-        select = ",".join(select_parts)
         for row in self.rows_where(
             select=select,
             where=where,

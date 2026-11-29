@@ -147,3 +147,15 @@ def test_pks_and_rows_where_compound_pk_declaration_order(fresh_db):
     fresh_db.table("t").insert({"a": "A", "b": "B"})
     pks_and_rows = list(fresh_db.table("t").pks_and_rows_where())
     assert pks_and_rows == [(("A", "B"), {"b": "B", "a": "A"})]
+
+
+def test_pks_and_rows_where_includes_generated_columns(fresh_db):
+    fresh_db.execute(
+        "create table scores (id integer primary key, points integer, "
+        "double_points integer generated always as (points * 2))"
+    )
+    table = fresh_db["scores"]
+    table.insert({"id": 1, "points": 7})
+    assert list(table.pks_and_rows_where()) == [
+        (1, {"id": 1, "points": 7, "double_points": 14})
+    ]
