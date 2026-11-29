@@ -4305,6 +4305,14 @@ class Table(Queryable):
                 self.transform(drop=(column,))
         return self
 
+    def _not_null_columns_without_default(self) -> list[str]:
+        "Columns an INSERT must supply a value for, used by upsert - see #878"
+        return [
+            col.name
+            for col in self.columns
+            if col.notnull and col.default_value is None
+        ]
+
     def build_insert_queries_and_params(
         self,
         extracts,
@@ -4320,6 +4328,7 @@ class Table(Queryable):
         replace,
         ignore,
         list_mode=False,
+        required_columns=None,
     ):
         """
         Given a list ``chunk`` of records that should be written to *this* table,
@@ -4465,6 +4474,19 @@ class Table(Queryable):
             previous_indexes = indexes
 
         if self.db.supports_on_conflict and not self.db.use_old_upsert:
+            # SQLite checks NOT NULL on the row to be inserted before ON
+            # CONFLICT kicks in, so a partial upsert of an existing row fails
+            # if it omits a NOT NULL column that has no default. Fill those
+            # columns from the existing row - for a new row the subquery
+            # returns NULL and the constraint still fails, as it should.
+            # https://github.com/simonw/sqlite-utils/issues/878
+            # insert_all() looks these up once and passes them in, to avoid
+            # repeating the schema query for every chunk
+            if required_columns is None:
+                required_columns = self._not_null_columns_without_default()
+            pk_where_sql = " AND ".join(
+                f"{quote_identifier(c)} = {conversions.get(c, '?')}" for c in pk_cols
+            )
             queries_and_params = []
             for run_columns, run_rows in runs:
                 non_pk_cols = [c for c in run_columns if c not in pk_cols]
@@ -4483,6 +4505,27 @@ class Table(Queryable):
                 placeholder_expr = ", ".join(
                     conversions.get(c, "?") for c in run_columns
                 )
+                provided = {fold_identifier_case(c) for c in run_columns}
+                fill_cols = [
+                    c
+                    for c in required_columns
+                    if fold_identifier_case(c) not in provided
+                ]
+                if fill_cols:
+                    columns_sql += ", " + ", ".join(
+                        quote_identifier(c) for c in fill_cols
+                    )
+                    placeholder_expr += ", " + ", ".join(
+                        f"(SELECT {quote_identifier(c)} FROM "
+                        f"{quote_identifier(self.name)} WHERE {pk_where_sql})"
+                        for c in fill_cols
+                    )
+                    # Each subquery needs this row's primary key values
+                    run_pk_indexes = [run_columns.index(c) for c in pk_cols]
+                    run_rows = [
+                        row + [row[i] for i in run_pk_indexes] * len(fill_cols)
+                        for row in run_rows
+                    ]
                 row_placeholders_sql = ", ".join(
                     f"({placeholder_expr})" for _ in run_rows
                 )
@@ -4566,6 +4609,7 @@ class Table(Queryable):
         replace,
         ignore,
         list_mode=False,
+        required_columns=None,
     ) -> sqlite3.Cursor | None:
         queries_and_params = self.build_insert_queries_and_params(
             extracts,
@@ -4581,6 +4625,7 @@ class Table(Queryable):
             replace,
             ignore,
             list_mode,
+            required_columns,
         )
         result = None
         with self.db.atomic():
@@ -4611,6 +4656,7 @@ class Table(Queryable):
                             replace,
                             ignore,
                             list_mode,
+                            required_columns,
                         )
 
                         result = self.insert_chunk(
@@ -4628,6 +4674,7 @@ class Table(Queryable):
                             replace,
                             ignore,
                             list_mode,
+                            required_columns,
                         )
 
                     else:
@@ -4857,6 +4904,7 @@ class Table(Queryable):
             with self.db.atomic():
                 self.db.execute(f"DELETE FROM {quote_identifier(self.name)};")
         result = None
+        required_columns: list[str] | None = None
         for chunk in chunks(itertools.chain([first_record], records_iter), batch_size):
             chunk = list(chunk)
             num_records_processed += len(chunk)
@@ -4920,6 +4968,16 @@ class Table(Queryable):
 
             first = False
 
+            if (
+                upsert
+                and required_columns is None
+                and self.db.supports_on_conflict
+                and not self.db.use_old_upsert
+            ):
+                # Looked up once here, after the table is known to exist,
+                # rather than once for every chunk
+                required_columns = self._not_null_columns_without_default()
+
             result = self.insert_chunk(
                 alter,
                 extracts,
@@ -4935,6 +4993,7 @@ class Table(Queryable):
                 replace,
                 ignore,
                 list_mode,
+                required_columns,
             )
 
         # If we only handled a single row populate self.last_pk
