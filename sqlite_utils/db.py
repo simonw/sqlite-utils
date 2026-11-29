@@ -3047,10 +3047,10 @@ class Table(Queryable):
             for key, value in not_null.items():
                 # Column may have been renamed
                 key = rename.get(key) or key
-                if value is False and key in create_table_not_null:
-                    create_table_not_null.remove(key)
-                else:
+                if value:
                     create_table_not_null.add(key)
+                else:
+                    create_table_not_null.discard(key)
         elif isinstance(not_null, set):
             create_table_not_null.update((rename.get(k) or k) for k in not_null)
         elif not not_null:
