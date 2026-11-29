@@ -4440,35 +4440,70 @@ class Table(Queryable):
                         ", ".join(pk_cols),
                     )
                 )
-        non_pk_cols = [c for c in all_columns if c not in pk_cols]
         conflict_sql = ", ".join(quote_identifier(c) for c in pk_cols)
 
-        if self.db.supports_on_conflict and not self.db.use_old_upsert:
-            if non_pk_cols:
-                # DO UPDATE
-                assignments = []
-                for c in non_pk_cols:
-                    c_quoted = quote_identifier(c)
-                    assignments.append(f"{c_quoted} = excluded.{c_quoted}")
-                do_clause = "DO UPDATE SET " + ", ".join(assignments)
-            else:
-                # All columns are in the PK – nothing to update.
-                do_clause = "DO NOTHING"
-
-            sql = (
-                f"INSERT INTO {quote_identifier(self.name)} ({columns_sql}) "
-                f"VALUES {row_placeholders_sql} "
-                f"ON CONFLICT({conflict_sql}) {do_clause}"
+        # A record should only update the columns it supplied, not every
+        # column seen in the batch (#873). Split the chunk into consecutive
+        # runs of records that supply the same columns - consecutive so that
+        # records are still applied in their original order.
+        runs: list[tuple[list[str], list[list[Any]]]] = []
+        previous_indexes = None
+        for record, record_values in zip(chunk, values):
+            indexes = tuple(
+                i
+                for i, c in enumerate(all_columns)
+                if list_mode or c in record or c == hash_id
             )
-            return [(sql, flat_params)]
+            run_values = [record_values[i] for i in indexes]
+            if runs and indexes == previous_indexes:
+                runs[-1][1].append(run_values)
+            else:
+                runs.append(([all_columns[i] for i in indexes], [run_values]))
+            previous_indexes = indexes
+
+        if self.db.supports_on_conflict and not self.db.use_old_upsert:
+            queries_and_params = []
+            for run_columns, run_rows in runs:
+                non_pk_cols = [c for c in run_columns if c not in pk_cols]
+                if non_pk_cols:
+                    # DO UPDATE
+                    assignments = []
+                    for c in non_pk_cols:
+                        c_quoted = quote_identifier(c)
+                        assignments.append(f"{c_quoted} = excluded.{c_quoted}")
+                    do_clause = "DO UPDATE SET " + ", ".join(assignments)
+                else:
+                    # All columns are in the PK – nothing to update.
+                    do_clause = "DO NOTHING"
+
+                columns_sql = ", ".join(quote_identifier(c) for c in run_columns)
+                placeholder_expr = ", ".join(
+                    conversions.get(c, "?") for c in run_columns
+                )
+                row_placeholders_sql = ", ".join(
+                    f"({placeholder_expr})" for _ in run_rows
+                )
+                sql = (
+                    f"INSERT INTO {quote_identifier(self.name)} ({columns_sql}) "
+                    f"VALUES {row_placeholders_sql} "
+                    f"ON CONFLICT({conflict_sql}) {do_clause}"
+                )
+                queries_and_params.append(
+                    (sql, list(itertools.chain.from_iterable(run_rows)))
+                )
+            return queries_and_params
 
         # At this point we need compatibility UPSERT for SQLite < 3.24.0
         # (INSERT OR IGNORE + second UPDATE stage)
         queries_and_params = []
         pks = pk_cols
         self.last_pk = None
-        for record_values in values:
-            record = dict(zip(all_columns, record_values))
+        records = [
+            dict(zip(run_columns, row))
+            for run_columns, run_rows in runs
+            for row in run_rows
+        ]
+        for record in records:
             placeholders = list(pks)
             # Need to populate not-null columns too, or INSERT OR IGNORE ignores
             # them since it ignores the resulting integrity errors
@@ -4485,7 +4520,7 @@ class Table(Queryable):
                 (sql, [record[col] for col in pks] + ["" for _ in (not_null or [])])
             )
             # UPDATE "book" SET "name" = 'Programming' WHERE "id" = 1001;
-            set_cols = [col for col in all_columns if col not in pks]
+            set_cols = [col for col in record if col not in pks]
             if set_cols:
                 sql2 = "UPDATE {} SET {pairs} WHERE {wheres}".format(
                     quote_identifier(self.name),
