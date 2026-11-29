@@ -449,3 +449,24 @@ def test_upsert_all_mixed_columns_omitting_not_null_column():
         {"id": 1, "name": "Cleo", "color": "white"},
         {"id": 2, "name": "Pancakes II", "color": "black"},
     ]
+
+
+def test_upsert_all_looks_up_not_null_columns_once():
+    # The schema lookup for #878 should happen once per call, not per chunk
+    queries = []
+    db = Database(memory=True, tracer=lambda sql, params: queries.append(sql))
+    if not db.supports_on_conflict:
+        pytest.skip("Needs SQLite 3.24+ for INSERT ... ON CONFLICT")
+    dogs = db.table("dogs")
+    dogs.insert({"id": 0, "name": "Cleo"}, pk="id", not_null={"name"})
+
+    def table_info_count(batch_size):
+        queries.clear()
+        dogs.upsert_all(
+            [{"id": i, "name": "Dog {}".format(i)} for i in range(50)],
+            pk="id",
+            batch_size=batch_size,
+        )
+        return len([q for q in queries if "table_info" in q])
+
+    assert table_info_count(batch_size=5) == table_info_count(batch_size=50)
