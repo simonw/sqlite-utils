@@ -55,7 +55,7 @@ def test_upsert_conversion_once(
     use_old_upsert, method, first, second, conversion, expected_first, expected_second
 ):
     db = Database(memory=True, use_old_upsert=use_old_upsert)
-    table = db["records"]
+    table = db.table("records")
     for value, expected in (
         (first, expected_first),
         (second, expected_second),
@@ -74,7 +74,7 @@ def test_upsert_conversion_once(
 @pytest.mark.parametrize("batch_size", (1, 100))
 def test_upsert_all_converted_values_mixed_insert_update(use_old_upsert, batch_size):
     db = Database(memory=True, use_old_upsert=use_old_upsert)
-    table = db["prices"]
+    table = db.table("prices")
     table.insert({"id": 1, "amount": 1000, "note": "original"}, pk="id")
     table.upsert_all(
         [

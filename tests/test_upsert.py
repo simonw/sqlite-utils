@@ -185,3 +185,130 @@ def test_upsert_compound_primary_key(fresh_db):
     # .upsert_all() with a single item should set .last_pk
     table.upsert_all([{"species": "cat", "id": 1, "age": 5}], pk=("species", "id"))
     assert ("cat", 1) == table.last_pk
+
+
+@pytest.mark.parametrize("use_old_upsert", (False, True))
+def test_upsert_all_mixed_columns_leaves_omitted_columns_unchanged(use_old_upsert):
+    # https://github.com/simonw/sqlite-utils/issues/873
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    table.insert_all(
+        [{"id": 1, "name": "Cleo", "age": 5}, {"id": 2, "name": "Nixie", "age": 6}],
+        pk="id",
+    )
+    table.upsert_all(
+        [
+            {"id": 1, "age": 7},
+            {"id": 2, "name": "Nixie II"},
+            # A brand new row gets NULL for the columns it omits
+            {"id": 3, "name": "Pancakes"},
+        ],
+        pk="id",
+    )
+    assert list(table.rows_where(order_by="id")) == [
+        {"id": 1, "name": "Cleo", "age": 7},
+        {"id": 2, "name": "Nixie II", "age": 6},
+        {"id": 3, "name": "Pancakes", "age": None},
+    ]
+
+
+@pytest.mark.parametrize("use_old_upsert", (False, True))
+def test_upsert_all_mixed_columns_same_pk_twice(use_old_upsert):
+    # Records are applied in order, even when the same pk appears twice
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    table.insert({"id": 1, "name": "Cleo", "age": 5}, pk="id")
+    table.upsert_all(
+        [
+            {"id": 1, "name": "First"},
+            {"id": 1, "age": 6},
+            {"id": 1, "name": "Second"},
+        ],
+        pk="id",
+    )
+    assert list(table.rows) == [{"id": 1, "name": "Second", "age": 6}]
+
+
+@pytest.mark.parametrize("use_old_upsert", (False, True))
+def test_upsert_all_mixed_columns_across_chunks(use_old_upsert):
+    # Columns seen in an earlier chunk must not be nulled out in a later one
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    table.insert_all(
+        [{"id": 1, "name": "Cleo", "age": 5}, {"id": 2, "name": "Nixie", "age": 6}],
+        pk="id",
+    )
+    table.upsert_all(
+        [{"id": 1, "age": 7}, {"id": 2, "name": "Nixie II"}], pk="id", batch_size=1
+    )
+    assert list(table.rows_where(order_by="id")) == [
+        {"id": 1, "name": "Cleo", "age": 7},
+        {"id": 2, "name": "Nixie II", "age": 6},
+    ]
+
+
+@pytest.mark.parametrize("use_old_upsert", (False, True))
+def test_upsert_all_mixed_columns_with_conversions(use_old_upsert):
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    table.insert_all(
+        [{"id": 1, "name": "Cleo", "age": 5}, {"id": 2, "name": "Nixie", "age": 6}],
+        pk="id",
+    )
+    table.upsert_all(
+        [{"id": 1, "age": 7}, {"id": 2, "name": "nixie ii"}],
+        pk="id",
+        conversions={"name": "upper(?)"},
+    )
+    assert list(table.rows_where(order_by="id")) == [
+        {"id": 1, "name": "Cleo", "age": 7},
+        {"id": 2, "name": "NIXIE II", "age": 6},
+    ]
+
+
+@pytest.mark.parametrize("use_old_upsert", (False, True))
+def test_upsert_all_mixed_columns_with_hash_id(use_old_upsert):
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    table.insert_all(
+        [{"name": "Cleo", "age": 5}, {"name": "Nixie", "age": 6}],
+        hash_id="pk",
+        hash_id_columns=["name"],
+    )
+    table.upsert_all(
+        [{"name": "Cleo", "age": 7}, {"name": "Nixie"}],
+        hash_id="pk",
+        hash_id_columns=["name"],
+    )
+    assert [(r["name"], r["age"]) for r in table.rows_where(order_by="name")] == [
+        ("Cleo", 7),
+        ("Nixie", 6),
+    ]
+
+
+def test_upsert_all_homogeneous_batch_is_single_query(fresh_db):
+    if not fresh_db.supports_on_conflict:
+        pytest.skip("Needs SQLite 3.24+ for INSERT ... ON CONFLICT")
+    table = fresh_db.table("dogs")
+    table.insert({"id": 1, "name": "Cleo"}, pk="id")
+    queries = table.build_insert_queries_and_params(
+        extracts=None,
+        chunk=[{"id": 1, "name": "A"}, {"id": 2, "name": "B"}],
+        all_columns=["id", "name"],
+        hash_id=None,
+        hash_id_columns=None,
+        upsert=True,
+        pk="id",
+        not_null=None,
+        conversions={},
+        num_records_processed=2,
+        replace=False,
+        ignore=False,
+    )
+    assert queries == [
+        (
+            'INSERT INTO "dogs" ("id", "name") VALUES (?, ?), (?, ?) '
+            'ON CONFLICT("id") DO UPDATE SET "name" = excluded."name"',
+            [1, "A", 2, "B"],
+        )
+    ]
