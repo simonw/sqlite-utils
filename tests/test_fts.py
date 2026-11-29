@@ -112,6 +112,16 @@ def test_search_duplicate_columns_are_deduped(fresh_db):
     ]
 
 
+def test_search_columns_accepts_iterator(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/942
+    table = fresh_db.table("t")
+    table.insert_all(search_records)
+    table.enable_fts(["text", "country"])
+    assert list(table.search("tanuki", columns=iter(["text", "country"]))) == [
+        {"text": "tanuki are running tricksters", "country": "Japan"}
+    ]
+
+
 def test_search_limit_offset(fresh_db):
     table = fresh_db.table("t")
     table.insert_all(search_records)
