@@ -1168,6 +1168,8 @@ class Database:
     @property
     def supports_on_conflict(self) -> bool:
         # SQLite's upsert is implemented as INSERT INTO ... ON CONFLICT DO ...
+        # SQLite 3.24 to 3.34 require an explicit conflict target, so the
+        # probe includes one: https://github.com/simonw/sqlite-utils/issues/976
         if not hasattr(self, "_supports_on_conflict"):
             table_name = f"t{secrets.token_hex(16)}"
             try:
@@ -1180,7 +1182,7 @@ class Database:
                     )
                     self.conn.execute(
                         f"insert into {table_name} (id, name) values (1, 'two') "
-                        "on conflict do update set name = 'two'"
+                        "on conflict(id) do update set name = 'two'"
                     )
                     self._supports_on_conflict = True
             except sqlite3.OperationalError:

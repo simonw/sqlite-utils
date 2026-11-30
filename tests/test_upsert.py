@@ -225,6 +225,14 @@ def test_upsert_existing_row_omitting_not_null_column(use_old_upsert):
     assert dogs.last_pk == 1
 
 
+def test_supports_on_conflict_matches_sqlite_version(fresh_db):
+    # Upsert arrived in SQLite 3.24.0, but versions before 3.35.0 require an
+    # explicit conflict target - the probe must still detect support there
+    # https://github.com/simonw/sqlite-utils/issues/976
+    version = tuple(int(part) for part in sqlite3.sqlite_version.split("."))
+    assert fresh_db.supports_on_conflict == (version >= (3, 24, 0))
+
+
 def test_upsert_new_row_omitting_not_null_column_errors(fresh_db):
     # A partial upsert that would create a new row must not invent a value
     # for a NOT NULL column - it should fail the constraint
