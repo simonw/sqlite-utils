@@ -49,6 +49,7 @@ from .utils import (
     dedupe_keys,
     find_spatialite,
     hash_record,
+    np,
     progressbar,
     sqlite3,
     suggest_column_types,
@@ -173,12 +174,6 @@ try:
     pd = importlib.import_module("pandas")
 except ImportError:
     pd = None
-
-np: Any = None
-try:
-    np = importlib.import_module("numpy")
-except ImportError:
-    np = None
 
 Column = namedtuple(
     "Column", ("cid", "name", "type", "notnull", "default_value", "is_pk")
@@ -411,6 +406,7 @@ if np:
     try:
         COLUMN_TYPE_MAPPING.update(
             {
+                np.bool_: "INTEGER",
                 np.int8: "INTEGER",
                 np.int16: "INTEGER",
                 np.int32: "INTEGER",
@@ -5695,7 +5691,7 @@ class View(Queryable):
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
-    if np is not None and isinstance(value, (np.integer, np.floating)):
+    if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
     if isinstance(value, (dict, list, tuple)):
