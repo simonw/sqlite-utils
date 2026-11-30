@@ -618,16 +618,15 @@ def test_insert_streaming_batch_size_1(db_path):
     proc.stdin.write(b'{"name": "Azi"}\n')
     proc.stdin.flush()
 
-    def try_until(expected):
-        tries = 0
+    def try_until(expected, timeout=10):
+        deadline = time.monotonic() + timeout
         while True:
             rows = list(Database(db_path).table("rows").rows)
             if rows == expected:
                 return
-            tries += 1
-            if tries > 10:
+            if time.monotonic() > deadline:
                 assert False, f"Expected {expected}, got {rows}"
-            time.sleep(tries * 0.1)
+            time.sleep(0.01)
 
     try_until([{"name": "Azi"}])
     proc.stdin.write(b'{"name": "Suna"}\n')

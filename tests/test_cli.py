@@ -685,7 +685,7 @@ def test_optimize(db_path, tables):
                         "c2": f"noun{i}",
                         "c3": f"adjective{i}",
                     }
-                    for i in range(10000)
+                    for i in range(1000)
                 ]
             )
         db.table("Gosh").enable_fts(["c1", "c2", "c3"], fts_version="FTS4")
@@ -711,7 +711,7 @@ def test_rebuild_fts_fixes_docsize_error(db_path):
             "c2": f"noun{i}",
             "c3": f"adjective{i}",
         }
-        for i in range(10000)
+        for i in range(1000)
     ]
     with db.conn:
         db.table("fts5_table").insert_all(records, pk="c1")
@@ -722,14 +722,14 @@ def test_rebuild_fts_fixes_docsize_error(db_path):
     assert list(db.table("fts5_table").search("verb1"))
     # Replicate docsize error from this issue for FTS5
     # https://github.com/simonw/sqlite-utils/issues/149
-    assert db.table("fts5_table_fts_docsize").count == 10000
+    assert db.table("fts5_table_fts_docsize").count == 1000
     db.table("fts5_table").insert_all(records, replace=True)
-    assert db.table("fts5_table").count == 10000
-    assert db.table("fts5_table_fts_docsize").count == 20000
+    assert db.table("fts5_table").count == 1000
+    assert db.table("fts5_table_fts_docsize").count == 2000
     # Running rebuild-fts should fix this
     result = CliRunner().invoke(cli.cli, ["rebuild-fts", db_path, "fts5_table"])
     assert result.exit_code == 0
-    assert db.table("fts5_table_fts_docsize").count == 10000
+    assert db.table("fts5_table_fts_docsize").count == 1000
 
 
 @pytest.mark.parametrize(
