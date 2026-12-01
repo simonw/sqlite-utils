@@ -928,3 +928,60 @@ def test_insert_code_file_not_found(tmpdir):
     )
     assert result.exit_code == 1
     assert "File not found: missing.py" in result.output
+
+
+@pytest.mark.parametrize(
+    "extra_args,expected",
+    (
+        ([], "2 rows inserted"),
+        (["--ignore"], "1 row inserted, 1 ignored"),
+        (["--replace"], "1 row inserted, 1 replaced"),
+    ),
+)
+def test_insert_summary(tmpdir, extra_args, expected):
+    db_path = str(tmpdir / "data.db")
+    db = Database(db_path)
+    db["t"].insert({"id": 1, "name": "old"}, pk="id")
+    new_rows = [{"id": 1, "name": "new"}, {"id": 2, "name": "two"}]
+    if not extra_args:
+        new_rows = [{"id": 5, "name": "five"}, {"id": 6, "name": "six"}]
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "t", "-", "--pk", "id", "--summary"] + extra_args,
+        input=json.dumps(new_rows),
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == expected
+
+
+def test_insert_without_summary_prints_nothing(tmpdir):
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "t", "-"], input='[{"a": 1}]'
+    )
+    assert result.exit_code == 0
+    assert result.output == ""
+
+
+def test_upsert_summary(tmpdir):
+    db_path = str(tmpdir / "data.db")
+    Database(db_path)["t"].insert({"id": 1, "name": "old"}, pk="id")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["upsert", db_path, "t", "-", "--pk", "id", "--summary"],
+        input=json.dumps([{"id": 1, "name": "new"}, {"id": 2, "name": "two"}]),
+    )
+    assert result.exit_code == 0
+    assert result.output.strip() == "1 row inserted, 1 updated"
+
+
+def test_insert_summary_with_truncate_and_csv(tmpdir):
+    db_path = str(tmpdir / "data.db")
+    Database(db_path)["t"].insert_all([{"id": i} for i in range(5)], pk="id")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "t", "-", "--csv", "--pk", "id", "--truncate", "--summary"],
+        input="id\n1\n2\n",
+    )
+    assert result.exit_code == 0
+    assert result.output.strip() == "2 rows inserted"
