@@ -1282,6 +1282,10 @@ def insert_upsert_implementation(
                     docs = json.load(decoded)
                     if isinstance(docs, dict):
                         docs = [docs]
+                    elif not isinstance(docs, list):
+                        raise click.ClickException(
+                            "JSON input must be an object or an array"
+                        )
             except json.decoder.JSONDecodeError as ex:
                 raise click.ClickException(
                     f"Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {ex}"
