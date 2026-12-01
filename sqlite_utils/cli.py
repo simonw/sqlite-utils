@@ -1045,6 +1045,11 @@ def insert_upsert_options(*, require_pk=False):
                 load_extension_option,
                 click.option("--silent", is_flag=True, help="Do not show progress bar"),
                 click.option(
+                    "--summary",
+                    is_flag=True,
+                    help="Write a summary of rows inserted, ignored, replaced or updated to standard error",
+                ),
+                click.option(
                     "--strict",
                     is_flag=True,
                     default=False,
@@ -1056,6 +1061,21 @@ def insert_upsert_options(*, require_pk=False):
         return fn
 
     return inner
+
+
+def _insert_summary(total, added, *, ignore, replace, upsert):
+    """Describe the outcome of an insert or upsert for --summary"""
+    # Rows that did not add to the table were ignored, replaced or updated
+    added = max(added, 0)
+    existing = max(total - added, 0)
+    parts = [f"{added} {'row' if added == 1 else 'rows'} inserted"]
+    if ignore:
+        parts.append(f"{existing} ignored")
+    elif replace:
+        parts.append(f"{existing} replaced")
+    elif upsert:
+        parts.append(f"{existing} updated")
+    return ", ".join(parts)
 
 
 def insert_upsert_implementation(
@@ -1091,6 +1111,7 @@ def insert_upsert_implementation(
     analyze=False,
     load_extension=None,
     silent=False,
+    summary=False,
     bulk_sql=None,
     functions=None,
     strict=False,
@@ -1122,6 +1143,17 @@ def insert_upsert_implementation(
         # docs should all be dictionaries
         docs = (verify_is_dict(doc) for doc in docs)
 
+        # Count the rows we were given, for --summary
+        input_count = [0]
+
+        def _count(docs_iter):
+            for doc in docs_iter:
+                input_count[0] += 1
+                yield doc
+
+        if summary and not bulk_sql:
+            docs = _count(docs)
+
         # Apply {"$base64": true, ...} decoding, if needed
         docs = (decode_base64_values(doc) for doc in docs)
 
@@ -1139,6 +1171,9 @@ def insert_upsert_implementation(
         # table_names() rather than db.table(), which raises NoTable for
         # views before the error handling below can deal with them
         table_existed_before_insert = table in db.table_names()
+        rows_before = 0
+        if summary and table_existed_before_insert and not truncate:
+            rows_before = db.table(table).count
         try:
             db.table(table).insert_all(
                 docs, pk=pk, batch_size=batch_size, alter=alter, **extra_kwargs
@@ -1177,6 +1212,18 @@ def insert_upsert_implementation(
             detected_types = tracker.types
             detected_types.update(column_type_overrides)
             db.table(table).transform(types=detected_types)
+        if summary:
+            rows_after = db.table(table).count if db.table(table).exists() else 0
+            click.echo(
+                _insert_summary(
+                    input_count[0],
+                    rows_after - rows_before,
+                    ignore=ignore,
+                    replace=replace,
+                    upsert=bool(upsert),
+                ),
+                err=True,
+            )
 
     if code is not None:
         if file is not None:
@@ -1382,6 +1429,7 @@ def insert(
     analyze,
     load_extension,
     silent,
+    summary,
     ignore,
     replace,
     truncate,
@@ -1479,6 +1527,7 @@ def insert(
             analyze=analyze,
             load_extension=load_extension,
             silent=silent,
+            summary=summary,
             not_null=not_null,
             default=default,
             types=types,
@@ -1521,6 +1570,7 @@ def upsert(
     analyze,
     load_extension,
     silent,
+    summary,
     strict,
 ):
     """
@@ -1572,6 +1622,7 @@ def upsert(
             analyze=analyze,
             load_extension=load_extension,
             silent=silent,
+            summary=summary,
             strict=strict,
             code=code,
         )
