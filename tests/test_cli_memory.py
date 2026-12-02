@@ -354,3 +354,14 @@ def test_memory_return_db(tmpdir):
         db = ctx.invoke(cli.commands["memory"], paths=(path,), return_db=True)
 
     assert db.table_names() == ["dogs"]
+
+
+def test_memory_rejects_duplicate_csv_headers(tmpdir):
+    csv_path = str(tmpdir / "data.csv")
+    with open(csv_path, "w", encoding="utf-8") as fp:
+        fp.write("id,id\n1,2\n")
+    result = CliRunner().invoke(
+        cli.cli, ["memory", f"{csv_path}:csv", "select * from data"]
+    )
+    assert result.exit_code == 1
+    assert result.output.strip() == "Error: Duplicate column names: id"
