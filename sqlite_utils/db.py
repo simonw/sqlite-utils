@@ -5341,11 +5341,19 @@ class Table(Queryable):
                 self.create_index(lookup_values.keys(), unique=True)
             # IS rather than = so that null values are matched correctly
             wheres = [f"{quote_identifier(column)} IS ?" for column in lookup_values]
-            rows = list(
-                self.rows_where(
-                    " and ".join(wheres), [value for _, value in lookup_values.items()]
-                )
-            )
+            where = " and ".join(wheres)
+            raw_params = list(lookup_values.values())
+            params = []
+            has_numpy_bool = False
+            for value in raw_params:
+                if np is not None and isinstance(value, np.bool_):
+                    value = jsonify_if_needed(value)
+                    has_numpy_bool = True
+                params.append(value)
+            rows = list(self.rows_where(where, params))
+            if not rows and has_numpy_bool:
+                # Older versions let SQLite bind NumPy booleans as one-byte blobs.
+                rows = list(self.rows_where(where, raw_params))
             try:
                 return rows[0][resolve_casing(pk, rows[0])]
             except IndexError:

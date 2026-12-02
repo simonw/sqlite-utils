@@ -171,6 +171,31 @@ def test_lookup_null_value_idempotent(fresh_db):
     assert list(species.rows) == [{"id": first_id, "name": None}]
 
 
+def test_lookup_numpy_boolean_idempotent(fresh_db):
+    np = pytest.importorskip("numpy")
+    settings = fresh_db.table("settings")
+    false_id = settings.lookup({"enabled": np.bool_(False)})
+    true_id = settings.lookup({"enabled": np.bool_(True)})
+
+    assert false_id != true_id
+    assert settings.lookup({"enabled": np.bool_(False)}) == false_id
+    assert settings.lookup({"enabled": np.bool_(True)}) == true_id
+    assert settings.lookup({"enabled": True}) == true_id
+    assert list(settings.rows) == [
+        {"id": false_id, "enabled": 0},
+        {"id": true_id, "enabled": 1},
+    ]
+
+
+def test_lookup_numpy_boolean_finds_legacy_blob(fresh_db):
+    np = pytest.importorskip("numpy")
+    settings = fresh_db.table("settings").create({"id": int, "enabled": bool}, pk="id")
+    settings.insert({"id": 7, "enabled": b"\x01"})
+
+    assert settings.lookup({"enabled": np.bool_(True)}) == 7
+    assert settings.count == 1
+
+
 def test_lookup_compound_key_with_null_idempotent(fresh_db):
     species = fresh_db.table("species")
     palm_id = species.lookup({"name": "Palm", "type": None})
