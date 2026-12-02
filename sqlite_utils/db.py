@@ -3996,7 +3996,7 @@ class Table(Queryable):
         )
         args = {
             "like": f"%VIRTUAL TABLE%USING FTS%content=[{escaped_name}]%",
-            "like2": f'%VIRTUAL TABLE%USING FTS%content="{escaped_name}"%',
+            "like2": f"%VIRTUAL TABLE%USING FTS%content={quote_identifier(escaped_name)}%",
             "table": self.name,
         }
         rows = self.db.execute(sql, args).fetchall()

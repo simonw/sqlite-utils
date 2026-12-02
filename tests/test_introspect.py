@@ -79,6 +79,31 @@ def test_detect_fts_legacy_bracket_quoted_wildcard(fresh_db):
     assert fresh_db["demo_1"].detect_fts() == "demo_1_fts"
 
 
+@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
+@pytest.mark.parametrize(
+    "name", ['has"quote', '"leading', 'trailing"', 'quote"_percent%\\tail']
+)
+def test_detect_fts_double_quotes(fresh_db, fts_version, name):
+    fresh_db[f"{name}extra"].insert({"title": "Other"}).enable_fts(
+        ["title"], fts_version=fts_version
+    )
+    table = fresh_db[name].insert({"title": "Hello"})
+    table.enable_fts(["title"], fts_version=fts_version, create_triggers=True)
+
+    assert table.detect_fts() == f"{name}_fts"
+    assert fresh_db[f"{name}_fts"].detect_fts() == f"{name}_fts"
+    assert [row["title"] for row in table.search("Hello")] == ["Hello"]
+
+    table.disable_fts()
+    assert table.detect_fts() is None
+    assert not fresh_db[f"{name}_fts"].exists()
+    assert table.triggers == []
+    assert list(table.rows) == [{"title": "Hello"}]
+    assert [row["title"] for row in fresh_db[f"{name}extra"].search("Other")] == [
+        "Other"
+    ]
+
+
 def test_tables(existing_db):
     assert len(existing_db.tables) == 1
     assert existing_db.tables[0].name == "foo"
