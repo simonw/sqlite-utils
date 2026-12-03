@@ -104,6 +104,42 @@ def test_detect_fts_double_quotes(fresh_db, fts_version, name):
     ]
 
 
+@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
+@pytest.mark.parametrize("has_fts", [False, True])
+@pytest.mark.parametrize(
+    "name,neighbor",
+    [
+        ("a", 'a"b'),
+        ("docs", 'docs"'),
+        ("x%", 'x%"y'),
+        ("u_", 'u_"v'),
+        ("back\\slash", 'back\\slash"next'),
+        ('has"quote', 'has"quote"next'),
+    ],
+)
+def test_detect_fts_quoted_prefix(fresh_db, fts_version, has_fts, name, neighbor):
+    other = fresh_db[neighbor].insert({"title": "Other"})
+    other.enable_fts(["title"], fts_version=fts_version, create_triggers=True)
+    other_triggers = other.triggers_dict
+    table = fresh_db[name].insert({"title": "Hello"})
+    if has_fts:
+        table.enable_fts(["title"], fts_version=fts_version, create_triggers=True)
+
+    assert table.detect_fts() == (f"{name}_fts" if has_fts else None)
+    if has_fts:
+        assert [row["title"] for row in table.search("Hello")] == ["Hello"]
+
+    table.disable_fts()
+    assert table.detect_fts() is None
+    assert not fresh_db[f"{name}_fts"].exists()
+    assert table.triggers == []
+    assert list(table.rows) == [{"title": "Hello"}]
+    assert other.detect_fts() == f"{neighbor}_fts"
+    assert other.triggers_dict == other_triggers
+    other.insert({"title": "Another"})
+    assert [row["title"] for row in other.search("Another")] == ["Another"]
+
+
 def test_tables(existing_db):
     assert len(existing_db.tables) == 1
     assert existing_db.tables[0].name == "foo"
