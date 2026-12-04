@@ -166,6 +166,88 @@ def test_reuse_lookup_table(fresh_db):
     ]
 
 
+@pytest.mark.parametrize(
+    "create_sql,expected_indexes",
+    (
+        # A UNIQUE constraint on the column
+        (
+            'CREATE TABLE "species" ("id" INTEGER PRIMARY KEY, "name" TEXT UNIQUE)',
+            ["sqlite_autoindex_species_1"],
+        ),
+        # A unique index that is not called idx_species_name
+        (
+            'CREATE TABLE "species" ("id" INTEGER PRIMARY KEY, "name" TEXT);'
+            'CREATE UNIQUE INDEX "species_by_name" ON "species" ("name")',
+            ["species_by_name"],
+        ),
+    ),
+)
+def test_extract_reuses_existing_unique_index(fresh_db, create_sql, expected_indexes):
+    # extract() used to add idx_species_name beside an index like these
+    fresh_db.executescript(create_sql)
+    fresh_db.table("species").insert({"id": 1, "name": "Wolf"})
+    fresh_db.table("sightings").insert_all(
+        [{"id": 10, "species": "Wolf"}, {"id": 11, "species": "Fox"}], pk="id"
+    )
+    fresh_db.table("sightings").extract("species", rename={"species": "name"})
+    assert [
+        index.name for index in fresh_db.table("species").indexes
+    ] == expected_indexes
+    assert list(fresh_db.table("species").rows) == [
+        {"id": 1, "name": "Wolf"},
+        {"id": 2, "name": "Fox"},
+    ]
+    assert list(fresh_db.table("sightings").rows) == [
+        {"id": 10, "species_id": 1},
+        {"id": 11, "species_id": 2},
+    ]
+
+
+def test_extract_reuses_existing_unique_index_multiple_columns(fresh_db):
+    # The index can list the columns in a different order
+    fresh_db.executescript(
+        'CREATE TABLE "species" ('
+        '"id" INTEGER PRIMARY KEY, "common" TEXT, "latin" TEXT, '
+        'UNIQUE ("latin", "common"))'
+    )
+    fresh_db.table("trees").insert(
+        {"id": 1, "common": "Palm", "latin": "Arecaceae"}, pk="id"
+    )
+    fresh_db.table("trees").extract(["common", "latin"], table="species")
+    assert [index.name for index in fresh_db.table("species").indexes] == [
+        "sqlite_autoindex_species_1"
+    ]
+    assert list(fresh_db.table("species").rows) == [
+        {"id": 1, "common": "Palm", "latin": "Arecaceae"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_sql",
+    (
+        # Not unique
+        'CREATE INDEX "other" ON "species" ("name")',
+        # Does not cover every row
+        'CREATE UNIQUE INDEX "other" ON "species" ("name") WHERE "name" != \'\'',
+        # Treats Wolf and wolf as the same value
+        'CREATE UNIQUE INDEX "other" ON "species" ("name" COLLATE NOCASE)',
+        # On an expression, not the column
+        'CREATE UNIQUE INDEX "other" ON "species" (lower("name"))',
+        # Covers more than the extracted column
+        'CREATE UNIQUE INDEX "other" ON "species" ("name", "id")',
+    ),
+)
+def test_extract_adds_index_if_existing_index_is_not_equivalent(fresh_db, index_sql):
+    fresh_db.table("species").insert({"id": 1, "name": "Wolf"}, pk="id")
+    fresh_db.execute(index_sql)
+    fresh_db.table("sightings").insert({"id": 10, "species": "Fox"}, pk="id")
+    fresh_db.table("sightings").extract("species", rename={"species": "name"})
+    assert {index.name for index in fresh_db.table("species").indexes} == {
+        "other",
+        "idx_species_name",
+    }
+
+
 def test_extract_error_on_incompatible_existing_lookup_table(fresh_db):
     fresh_db.table("species").insert({"id": 1})
     fresh_db.table("tree").insert({"name": "Tree 1", "common_name": "Palm"})

@@ -2502,6 +2502,36 @@ class Table(Queryable):
             indexes.append(Index(**row))
         return indexes
 
+    def _has_unique_index_on(self, columns: Iterable[str]) -> bool:
+        """
+        Does this table have a unique index covering exactly these columns,
+        in any order?
+
+        Only indexes that enforce uniqueness in the same way as one created
+        by ``create_index(columns, unique=True)`` count: not partial indexes,
+        indexes on expressions or indexes that use a collation other than
+        ``BINARY``.
+        """
+        wanted = sorted(columns)
+        candidates = {
+            index.name
+            for index in self.indexes
+            if index.unique and not index.partial and sorted(index.columns) == wanted
+        }
+        if not candidates:
+            return False
+        for xindex in self.xindexes:
+            if xindex.name not in candidates:
+                continue
+            key_columns = [column for column in xindex.columns if column.key]
+            if all(
+                column.name is not None
+                and (column.coll or "BINARY").upper() == "BINARY"
+                for column in key_columns
+            ):
+                return True
+        return False
+
     @property
     def xindexes(self) -> list[XIndex]:
         "List of indexes defined on this table using the more detailed ``XIndex`` format."
@@ -3337,7 +3367,13 @@ class Table(Queryable):
                     strict=self.strict,
                 )
             lookup_columns = [(rename.get(col) or col) for col in columns]
-            lookup_table.create_index(lookup_columns, unique=True, if_not_exists=True)
+            # INSERT OR IGNORE needs a unique index on these columns. An
+            # existing lookup table may have one already, under any name or
+            # as a UNIQUE constraint - if so it is reused
+            if not lookup_table._has_unique_index_on(lookup_columns):
+                lookup_table.create_index(
+                    lookup_columns, unique=True, if_not_exists=True
+                )
             # Rows where every extracted column is null are left alone - they
             # get a null foreign key and no lookup table record, see #186
             all_columns_are_null = " AND ".join(

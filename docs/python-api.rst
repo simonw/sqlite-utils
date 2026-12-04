@@ -2229,6 +2229,10 @@ This produces a lookup table like so:
 
 Rows where every extracted column is ``null`` are not extracted: no record is created for them in the lookup table and their foreign key column is left as ``null``. When extracting multiple columns, rows where at least one of the extracted columns has a value will be extracted as usual.
 
+The lookup table is given a unique index on the extracted columns, called ``idx_Species_name_latin`` in this example.
+
+If the lookup table already exists, the extracted values are matched against its existing rows and a new row is added for each value it does not have yet. It needs an ``id`` primary key and columns with the same names and types as the extracted columns. If it already has a unique index or ``UNIQUE`` constraint covering exactly those columns that index is used, otherwise one is added.
+
 .. note::
     In the CLI: :ref:`sqlite-utils extract <cli_extract>`
 
