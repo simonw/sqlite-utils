@@ -38,8 +38,10 @@ from sqlite_utils.utils import maximize_csv_field_size_limit
 from .utils import (
     Format,
     OperationalError,
+    RowsFromFileBadJSON,
     TypeTracker,
     _compile_code,
+    _select_json_rows,
     chunks,
     decode_base64_values,
     dedupe_keys,
@@ -938,6 +940,12 @@ _import_options = (
         help='Flatten nested JSON objects, so {"a": {"b": 1}} becomes {"a_b": 1}',
     ),
     click.option("--nl", is_flag=True, help="Expect newline-delimited JSON"),
+    click.option("--key", help="Read JSON rows from this key of the top-level object"),
+    click.option(
+        "--auto-key",
+        is_flag=True,
+        help="Read JSON rows from the only top-level key containing a list of objects",
+    ),
     click.option("-c", "--csv", is_flag=True, help="Expect CSV input"),
     click.option("--tsv", is_flag=True, help="Expect TSV input"),
     click.option("--empty-null", is_flag=True, help="Treat empty strings as NULL"),
@@ -1095,6 +1103,8 @@ def insert_upsert_implementation(
     functions=None,
     strict=False,
     code=None,
+    key=None,
+    auto_key=False,
 ):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
@@ -1185,6 +1195,8 @@ def insert_upsert_implementation(
             [
                 flatten,
                 nl,
+                key is not None,
+                auto_key,
                 csv,
                 tsv,
                 empty_null,
@@ -1213,6 +1225,13 @@ def insert_upsert_implementation(
         csv = True
     if (nl + csv + tsv) >= 2:
         raise click.ClickException("Use just one of --nl, --csv or --tsv")
+    if key is not None and auto_key:
+        raise click.ClickException("Use just one of --key or --auto-key")
+    if (key is not None or auto_key) and (nl or csv or tsv or lines or text):
+        key_option = "--key" if key is not None else "--auto-key"
+        raise click.ClickException(
+            f"{key_option} cannot be used with --nl, --csv, --tsv, --lines or --text"
+        )
     if (csv or tsv) and flatten:
         raise click.ClickException("--flatten cannot be used with --csv or --tsv")
     if empty_null and not (csv or tsv):
@@ -1279,13 +1298,17 @@ def insert_upsert_implementation(
                 if nl:
                     docs = (json.loads(line) for line in decoded if line.strip())
                 else:
-                    docs = json.load(decoded)
+                    docs = _select_json_rows(
+                        json.load(decoded), key=key, auto_key=auto_key
+                    )
                     if isinstance(docs, dict):
                         docs = [docs]
             except json.decoder.JSONDecodeError as ex:
                 raise click.ClickException(
                     f"Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {ex}"
                 )
+            except RowsFromFileBadJSON as ex:
+                raise click.ClickException(str(ex))
             if flatten:
                 docs = (_flatten(doc) for doc in docs)
 
@@ -1363,6 +1386,8 @@ def insert(
     code,
     flatten,
     nl,
+    key,
+    auto_key,
     csv,
     tsv,
     empty_null,
@@ -1484,6 +1509,8 @@ def insert(
             types=types,
             strict=strict,
             code=code,
+            key=key,
+            auto_key=auto_key,
         )
     except UnicodeDecodeError as ex:
         raise click.ClickException(UNICODE_ERROR.format(ex))
@@ -1499,6 +1526,8 @@ def upsert(
     code,
     flatten,
     nl,
+    key,
+    auto_key,
     csv,
     tsv,
     empty_null,
@@ -1574,6 +1603,8 @@ def upsert(
             silent=silent,
             strict=strict,
             code=code,
+            key=key,
+            auto_key=auto_key,
         )
     except UnicodeDecodeError as ex:
         raise click.ClickException(UNICODE_ERROR.format(ex))
@@ -1599,6 +1630,8 @@ def bulk(
     functions,
     flatten,
     nl,
+    key,
+    auto_key,
     csv,
     tsv,
     empty_null,
@@ -1657,6 +1690,8 @@ def bulk(
             silent=False,
             bulk_sql=sql,
             functions=functions,
+            key=key,
+            auto_key=auto_key,
         )
     except (OperationalError, sqlite3.IntegrityError) as e:
         raise click.ClickException(str(e))
@@ -2072,6 +2107,12 @@ def query(
     is_flag=True,
     help='Flatten nested JSON objects, so {"foo": {"bar": 1}} becomes {"foo_bar": 1}',
 )
+@click.option("--key", help="Read JSON rows from this key of the top-level object")
+@click.option(
+    "--auto-key",
+    is_flag=True,
+    help="Read JSON rows from the only top-level key containing a list of objects",
+)
 @output_options
 @click.option("-r", "--raw", is_flag=True, help="Raw output, first column of first row")
 @click.option("--raw-lines", is_flag=True, help="Raw output, first column of each row")
@@ -2111,6 +2152,8 @@ def memory(
     functions,
     attach,
     flatten,
+    key,
+    auto_key,
     nl,
     arrays,
     csv,
@@ -2158,6 +2201,8 @@ def memory(
     \b
         sqlite-utils memory animals.csv --schema
     """
+    if key is not None and auto_key:
+        raise click.ClickException("Use just one of --key or --auto-key")
     db = sqlite_utils.Database(memory=True)
     if not return_db:
         _register_db_for_cleanup(db)
@@ -2190,7 +2235,9 @@ def memory(
             fp = file_path.open("rb")
             should_close_fp = True
         try:
-            rows, format_used = rows_from_file(fp, format=format, encoding=encoding)
+            rows, format_used = rows_from_file(
+                fp, format=format, encoding=encoding, key=key, auto_key=auto_key
+            )
             tracker = None
             if format_used in (Format.CSV, Format.TSV) and not no_detect_types:
                 tracker = TypeTracker()
@@ -2211,6 +2258,8 @@ def memory(
                         view_name,
                         f"select * from {quote_identifier(file_table)}",
                     )
+        except RowsFromFileBadJSON as ex:
+            raise click.ClickException(str(ex))
         finally:
             if should_close_fp and fp:
                 fp.close()
