@@ -4,7 +4,7 @@ from io import BytesIO, StringIO
 
 import pytest
 
-from sqlite_utils.utils import Format, RowError, rows_from_file
+from sqlite_utils.utils import Format, RowError, RowsFromFileBadJSON, rows_from_file
 
 
 @pytest.mark.parametrize(
@@ -255,3 +255,82 @@ def test_rows_from_file_preserves_carriage_returns_in_quoted_fields(
     rows, detected_format = rows_from_file(BytesIO(file_bytes), format=expected_format)
     assert detected_format == expected_format
     assert list(rows) == expected_rows
+
+
+_NESTED_JSON = json.dumps(
+    {
+        "version": "1.0",
+        "items": [{"id": 1, "name": "Cleo"}, {"id": 2, "name": "Bants"}],
+    }
+).encode("utf-8")
+
+
+@pytest.mark.parametrize("format", (Format.JSON, None))
+@pytest.mark.parametrize("options", ({"key": "items"}, {"auto_key": True}))
+def test_rows_from_file_json_key(format, options):
+    rows, format_used = rows_from_file(BytesIO(_NESTED_JSON), format=format, **options)
+    assert format_used == Format.JSON
+    assert list(rows) == [{"id": 1, "name": "Cleo"}, {"id": 2, "name": "Bants"}]
+
+
+def test_rows_from_file_json_key_single_object():
+    rows, _ = rows_from_file(BytesIO(b'{"record": {"id": 1}}'), key="record")
+    assert list(rows) == [{"id": 1}]
+
+
+@pytest.mark.parametrize(
+    "input,key,expected_error",
+    (
+        (_NESTED_JSON, "missing", "Key 'missing' not found in JSON object"),
+        (b'[{"items": []}]', "items", "JSON must be an object to read key 'items'"),
+        (_NESTED_JSON, "version", "Key 'version' must contain a list or an object"),
+    ),
+)
+def test_rows_from_file_json_key_errors(input, key, expected_error):
+    with pytest.raises(RowsFromFileBadJSON) as ex:
+        rows_from_file(BytesIO(input), format=Format.JSON, key=key)
+    assert ex.value.args == (expected_error,)
+
+
+@pytest.mark.parametrize(
+    "input,expected",
+    (
+        # A top-level list is used as it is
+        (b'[{"id": 1}]', [{"id": 1}]),
+        # No key contains a non-empty list of objects
+        (
+            b'{"id": 1, "tags": ["a"], "items": []}',
+            [{"id": 1, "tags": ["a"], "items": []}],
+        ),
+        # More than one key contains a list of objects
+        (
+            b'{"a": [{"id": 1}], "b": [{"id": 2}]}',
+            [{"a": [{"id": 1}], "b": [{"id": 2}]}],
+        ),
+    ),
+)
+def test_rows_from_file_auto_key_no_match(input, expected):
+    rows, _ = rows_from_file(BytesIO(input), format=Format.JSON, auto_key=True)
+    assert list(rows) == expected
+
+
+def test_rows_from_file_key_and_auto_key_together():
+    with pytest.raises(ValueError) as ex:
+        rows_from_file(BytesIO(_NESTED_JSON), key="items", auto_key=True)
+    assert ex.value.args == ("Cannot use key= and auto_key= together",)
+
+
+@pytest.mark.parametrize(
+    "input,format",
+    (
+        (b"id,name\n1,Cleo", Format.CSV),
+        (b"id,name\n1,Cleo", None),
+        (b'{"id": "1", "name": "Cleo"}\n', Format.NL),
+    ),
+)
+@pytest.mark.parametrize("options", ({"key": "items"}, {"auto_key": True}))
+def test_rows_from_file_json_key_options_ignored_for_other_formats(
+    input, format, options
+):
+    rows, _ = rows_from_file(BytesIO(input), format=format, **options)
+    assert list(rows) == [{"id": "1", "name": "Cleo"}]

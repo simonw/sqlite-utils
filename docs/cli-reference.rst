@@ -188,6 +188,10 @@ See :ref:`cli_memory`.
                                   filepath
       --flatten                   Flatten nested JSON objects, so {"foo": {"bar":
                                   1}} becomes {"foo_bar": 1}
+      --key TEXT                  Read JSON rows from this key of the top-level
+                                  object
+      --auto-key                  Read JSON rows from the only top-level key
+                                  containing a list of objects
       --nl                        Output newline-delimited JSON
       --arrays                    Output rows as arrays instead of objects
       --csv                       Output CSV
@@ -293,6 +297,9 @@ See :ref:`cli_inserting_data`, :ref:`cli_insert_csv_tsv`, :ref:`cli_insert_unstr
       --flatten                 Flatten nested JSON objects, so {"a": {"b": 1}}
                                 becomes {"a_b": 1}
       --nl                      Expect newline-delimited JSON
+      --key TEXT                Read JSON rows from this key of the top-level object
+      --auto-key                Read JSON rows from the only top-level key
+                                containing a list of objects
       -c, --csv                 Expect CSV input
       --tsv                     Expect TSV input
       --empty-null              Treat empty strings as NULL
@@ -357,6 +364,9 @@ See :ref:`cli_upsert`.
       --flatten                 Flatten nested JSON objects, so {"a": {"b": 1}}
                                 becomes {"a_b": 1}
       --nl                      Expect newline-delimited JSON
+      --key TEXT                Read JSON rows from this key of the top-level object
+      --auto-key                Read JSON rows from the only top-level key
+                                containing a list of objects
       -c, --csv                 Expect CSV input
       --tsv                     Expect TSV input
       --empty-null              Treat empty strings as NULL
@@ -412,6 +422,9 @@ See :ref:`cli_bulk`.
       --flatten              Flatten nested JSON objects, so {"a": {"b": 1}} becomes
                              {"a_b": 1}
       --nl                   Expect newline-delimited JSON
+      --key TEXT             Read JSON rows from this key of the top-level object
+      --auto-key             Read JSON rows from the only top-level key containing a
+                             list of objects
       -c, --csv              Expect CSV input
       --tsv                  Expect TSV input
       --empty-null           Treat empty strings as NULL

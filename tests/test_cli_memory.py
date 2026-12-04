@@ -272,6 +272,98 @@ def test_memory_flatten():
     ]
 
 
+@pytest.mark.parametrize("options", (["--key", "list"], ["--auto-key"]))
+def test_memory_json_key(tmpdir, options):
+    path = str(tmpdir / "parties.json")
+    with open(path, "w") as fp:
+        json.dump(
+            {
+                "version": "5.5.52.6",
+                "list": [
+                    {"id": 1, "description": "Nonpartisan"},
+                    {"id": 2, "description": "Undeclared"},
+                ],
+            },
+            fp,
+        )
+    result = CliRunner().invoke(
+        cli.cli, ["memory", path, "select * from parties"] + options
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output.strip()) == [
+        {"id": 1, "description": "Nonpartisan"},
+        {"id": 2, "description": "Undeclared"},
+    ]
+
+
+def test_memory_auto_key_multiple_files(tmpdir):
+    nested = tmpdir / "nested.json"
+    nested.write_text(
+        json.dumps({"version": 1, "items": [{"id": 1}, {"id": 2}]}), encoding="utf-8"
+    )
+    plain = tmpdir / "plain.json"
+    plain.write_text(json.dumps([{"id": 3}]), encoding="utf-8")
+    single = tmpdir / "single.json"
+    single.write_text(json.dumps({"id": 4, "tags": ["a"]}), encoding="utf-8")
+    csv_path = tmpdir / "dogs.csv"
+    csv_path.write_text("id,name\n5,Cleo", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            str(nested),
+            str(plain),
+            str(single),
+            str(csv_path),
+            "",
+            "--auto-key",
+            "--schema",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        'CREATE TABLE "nested" (\n'
+        '   "id" INTEGER\n'
+        ");\n"
+        'CREATE VIEW "t1" AS select * from "nested";\n'
+        'CREATE VIEW "t" AS select * from "nested";\n'
+        'CREATE TABLE "plain" (\n'
+        '   "id" INTEGER\n'
+        ");\n"
+        'CREATE VIEW "t2" AS select * from "plain";\n'
+        'CREATE TABLE "single" (\n'
+        '   "id" INTEGER,\n'
+        '   "tags" TEXT\n'
+        ");\n"
+        'CREATE VIEW "t3" AS select * from "single";\n'
+        'CREATE TABLE "dogs" (\n'
+        '   "id" INTEGER,\n'
+        '   "name" TEXT\n'
+        ");\n"
+        'CREATE VIEW "t4" AS select * from "dogs";\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "options,expected_error",
+    (
+        (["--key", "missing"], "Error: Key 'missing' not found in JSON object"),
+        (
+            ["--key", "items", "--auto-key"],
+            "Error: Use just one of --key or --auto-key",
+        ),
+    ),
+)
+def test_memory_json_key_errors(options, expected_error):
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", "select * from stdin"] + options,
+        input=json.dumps({"items": [{"id": 1}]}),
+    )
+    assert result.exit_code == 1
+    assert result.output.strip() == expected_error
+
+
 def test_memory_analyze():
     result = CliRunner().invoke(
         cli.cli,

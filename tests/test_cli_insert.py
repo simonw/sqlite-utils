@@ -79,6 +79,85 @@ def test_insert_json_flatten_nl(tmpdir):
     ]
 
 
+NESTED_JSON = {
+    "version": "5.5.52.6",
+    "list": [
+        {"id": 1, "description": "Nonpartisan"},
+        {"id": 2, "description": "Undeclared"},
+    ],
+}
+
+
+@pytest.mark.parametrize("command", ("insert", "upsert"))
+@pytest.mark.parametrize("options", (["--key", "list"], ["--auto-key"]))
+def test_insert_json_key(db_path, command, options):
+    result = CliRunner().invoke(
+        cli.cli,
+        [command, db_path, "parties", "-", "--pk", "id"] + options,
+        input=json.dumps(NESTED_JSON),
+    )
+    assert result.exit_code == 0, result.output
+    db = Database(db_path)
+    assert db.table("parties").pks == ["id"]
+    assert list(db.query("select * from parties")) == NESTED_JSON["list"]
+
+
+def test_insert_json_key_single_object_flatten(db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "records", "-", "--key", "record", "--flatten"],
+        input=json.dumps({"record": {"id": 1, "nested": {"data": 4}}}),
+    )
+    assert result.exit_code == 0, result.output
+    assert list(Database(db_path).query("select * from records")) == [
+        {"id": 1, "nested_data": 4}
+    ]
+
+
+@pytest.mark.parametrize(
+    "options,input,expected_error",
+    (
+        (
+            ["--key", "list", "--auto-key"],
+            json.dumps(NESTED_JSON),
+            "Error: Use just one of --key or --auto-key",
+        ),
+        (
+            ["--key", "list", "--nl"],
+            json.dumps(NESTED_JSON),
+            "Error: --key cannot be used with --nl, --csv, --tsv, --lines or --text",
+        ),
+        (
+            ["--auto-key", "--csv"],
+            "id,name\n1,Cleo",
+            "Error: --auto-key cannot be used with --nl, --csv, --tsv, --lines or --text",
+        ),
+        (
+            ["--key", "missing"],
+            json.dumps(NESTED_JSON),
+            "Error: Key 'missing' not found in JSON object",
+        ),
+        (
+            ["--key", "version"],
+            json.dumps(NESTED_JSON),
+            "Error: Key 'version' must contain a list or an object",
+        ),
+        (
+            ["--key", "list"],
+            json.dumps(NESTED_JSON["list"]),
+            "Error: JSON must be an object to read key 'list'",
+        ),
+    ),
+)
+def test_insert_json_key_errors(db_path, options, input, expected_error):
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "parties", "-"] + options, input=input
+    )
+    assert result.exit_code == 1
+    assert result.output.strip() == expected_error
+    assert not Database(db_path).table("parties").exists()
+
+
 @pytest.mark.parametrize(
     "args,expected_pks",
     (
@@ -860,11 +939,12 @@ def test_insert_code_mutually_exclusive_with_file(tmpdir):
     assert "--code cannot be used with a FILE argument" in result.output
 
 
-def test_insert_code_rejects_input_format_options(tmpdir):
+@pytest.mark.parametrize("options", (["--csv"], ["--key", "rows"], ["--auto-key"]))
+def test_insert_code_rejects_input_format_options(tmpdir, options):
     db_path = str(tmpdir / "dogs.db")
     result = CliRunner().invoke(
         cli.cli,
-        ["insert", db_path, "creatures", "--code", CODE_ROWS_FUNCTION, "--csv"],
+        ["insert", db_path, "creatures", "--code", CODE_ROWS_FUNCTION] + options,
     )
     assert result.exit_code == 1
     assert "--code cannot be used with input format options" in result.output

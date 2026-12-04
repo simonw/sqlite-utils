@@ -523,6 +523,14 @@ You can pass multiple files to the command if you want to run joins between data
 
 If your data is JSON it should be the same format supported by the :ref:`sqlite-utils insert command <cli_inserting_data>` - so either a single JSON object (treated as a single row) or a list of JSON objects.
 
+If the list of objects is nested under a key of a top-level object you can use ``--key`` or ``--auto-key`` to load it, as described in :ref:`cli_inserting_data_key`:
+
+.. code-block:: bash
+
+    sqlite-utils memory parties.json "select * from parties" --key List
+
+These two options only apply to JSON files. CSV, TSV and newline-delimited JSON files are loaded as usual.
+
 CSV data can be comma- or tab- delimited.
 
 The in-memory tables will be named after the files without their extensions. The tool also sets up aliases for those tables (using SQL views) as ``t1``, ``t2`` and so on, or you can use the alias ``t`` to refer to the first table:
@@ -1311,6 +1319,45 @@ With the ``--flatten`` option columns will be created using ``topkey_nextkey`` c
        "insertId" TEXT,
        "labels_service" TEXT
     );
+
+.. _cli_inserting_data_key:
+
+Inserting JSON data nested under a key
+--------------------------------------
+
+JSON files often wrap their list of records in an outer object. Consider this example document, in a file called ``parties.json``:
+
+.. code-block:: json
+
+    {
+        "Version": "5.5.52.6",
+        "List": [
+            {
+                "Description": "Nonpartisan",
+                "Id": 1
+            },
+            {
+                "Description": "Undeclared",
+                "Id": 2
+            }
+        ]
+    }
+
+Use the ``--key`` option to insert the records held in a key of the top-level object:
+
+.. code-block:: bash
+
+    sqlite-utils insert data.db parties parties.json --key List --pk Id
+
+If that key contains a single object it will be inserted as one row.
+
+The ``--auto-key`` option finds the key for you. If exactly one key of the top-level object contains a list of objects, those objects will be inserted. Otherwise the top-level object is inserted as a single row, as it would be without this option:
+
+.. code-block:: bash
+
+    sqlite-utils insert data.db parties parties.json --auto-key --pk Id
+
+These options also work with ``sqlite-utils upsert`` and ``sqlite-utils bulk``. They cannot be combined with ``--nl``, ``--csv``, ``--tsv``, ``--lines`` or ``--text``.
 
 .. _cli_insert_csv_tsv:
 

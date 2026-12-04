@@ -285,6 +285,31 @@ def _extra_key_strategy(
             yield row_out
 
 
+def _select_json_rows(
+    decoded: Any, key: str | None = None, auto_key: bool = False
+) -> Any:
+    # Find the rows in decoded JSON that may be nested under a top-level key
+    if key is not None:
+        if not isinstance(decoded, dict):
+            raise RowsFromFileBadJSON(f"JSON must be an object to read key {key!r}")
+        if key not in decoded:
+            raise RowsFromFileBadJSON(f"Key {key!r} not found in JSON object")
+        decoded = decoded[key]
+        if not isinstance(decoded, (list, dict)):
+            raise RowsFromFileBadJSON(f"Key {key!r} must contain a list or an object")
+    elif auto_key and isinstance(decoded, dict):
+        list_keys = [
+            k
+            for k, value in decoded.items()
+            if isinstance(value, list)
+            and value
+            and all(isinstance(item, dict) for item in value)
+        ]
+        if len(list_keys) == 1:
+            decoded = decoded[list_keys[0]]
+    return decoded
+
+
 def rows_from_file(
     fp: BinaryIO,
     format: Format | None = None,
@@ -292,6 +317,8 @@ def rows_from_file(
     encoding: str | None = None,
     ignore_extras: bool | None = False,
     extras_key: str | None = None,
+    key: str | None = None,
+    auto_key: bool = False,
 ) -> tuple[Iterable[Row], Format]:
     """
     Load a sequence of dictionaries from a file-like object containing one of four different formats.
@@ -326,17 +353,28 @@ def rows_from_file(
 
     Or pass ``extras_key="rest"`` to put those additional values in a list in a key called ``rest``.
 
+    JSON data should be a list of objects or a single object. If the rows are nested under a key
+    of a top-level object, such as ``{"version": 1, "items": [...]}``, pass ``key="items"`` to
+    read them from that key.
+
+    Or pass ``auto_key=True`` to read them from the only key of the top-level object that contains
+    a list of objects. If there is no such key, or more than one, the object is treated as a single row.
+
     :param fp: a file-like object containing binary data
     :param format: the format to use - omit this to detect the format
     :param dialect: the CSV dialect to use - omit this to detect the dialect
     :param encoding: the character encoding to use when reading CSV/TSV data
     :param ignore_extras: ignore any extra fields on rows
     :param extras_key: put any extra fields in a list with this key
+    :param key: read JSON rows from this key of the top-level object
+    :param auto_key: read JSON rows from the only key of the top-level object that contains a list of objects
     """
     if ignore_extras and extras_key:
         raise ValueError("Cannot use ignore_extras= and extras_key= together")
+    if key is not None and auto_key:
+        raise ValueError("Cannot use key= and auto_key= together")
     if format == Format.JSON:
-        decoded = json.load(fp)
+        decoded = _select_json_rows(json.load(fp), key=key, auto_key=auto_key)
         if isinstance(decoded, dict):
             decoded = [decoded]
         if not isinstance(decoded, list):
@@ -385,7 +423,9 @@ def rows_from_file(
             # including when parsing raises an error.
             # TODO: Detect newline-JSON
             with buffered:
-                return rows_from_file(buffered, format=Format.JSON)
+                return rows_from_file(
+                    buffered, format=Format.JSON, key=key, auto_key=auto_key
+                )
         else:
             dialect = csv.Sniffer().sniff(
                 first_bytes.decode(encoding or "utf-8-sig", "ignore")

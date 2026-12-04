@@ -47,6 +47,28 @@ def test_cli_bulk(test_db_and_path):
     ] == list(db.table("example").rows)
 
 
+def test_cli_bulk_json_key(test_db_and_path):
+    db, db_path = test_db_and_path
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "bulk",
+            db_path,
+            "insert into example (id, name) values (:id, :name)",
+            "-",
+            "--key",
+            "items",
+        ],
+        input='{"count": 1, "items": [{"id": 3, "name": "Three"}]}',
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        {"id": 1, "name": "One"},
+        {"id": 2, "name": "Two"},
+        {"id": 3, "name": "Three"},
+    ] == list(db.table("example").rows)
+
+
 def test_cli_bulk_multiple_functions(test_db_and_path):
     db, db_path = test_db_and_path
     result = CliRunner().invoke(
