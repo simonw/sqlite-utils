@@ -2842,6 +2842,12 @@ def transform(
     multiple=True,
     help="Rename this column in extracted table",
 )
+@click.option(
+    "--no-index",
+    is_flag=True,
+    default=False,
+    help="Don't add a unique index to the other table",
+)
 @load_extension_option
 def extract(
     path,
@@ -2850,6 +2856,7 @@ def extract(
     other_table,
     fk_column,
     rename,
+    no_index,
     load_extension,
 ):
     """Extract one or more columns into a separate table
@@ -2867,6 +2874,7 @@ def extract(
         "table": other_table,
         "fk_column": fk_column,
         "rename": dict(rename),
+        "create_index": not no_index,
     }
     try:
         db.table(table).extract(**kwargs)

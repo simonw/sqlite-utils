@@ -2188,6 +2188,32 @@ def test_extract(db_path, args, expected_table_schema, expected_other_schema):
     assert other_schema == expected_other_schema
 
 
+@pytest.mark.parametrize(
+    "args,expected_indexes",
+    (
+        ([], ["idx_species_species"]),
+        (["--no-index"], []),
+    ),
+)
+def test_extract_no_index(db_path, args, expected_indexes):
+    db = Database(db_path)
+    with db.conn:
+        db.table("trees").insert_all(
+            [
+                {"id": 1, "address": "4 Park Ave", "species": "Palm"},
+                {"id": 2, "address": "6 Park Ave", "species": "Palm"},
+            ],
+            pk="id",
+        )
+    result = CliRunner().invoke(
+        cli.cli, ["extract", db_path, "trees", "species"] + args
+    )
+    assert result.exit_code == 0, result.output
+    assert [index.name for index in db.table("species").indexes] == expected_indexes
+    assert list(db.table("species").rows) == [{"id": 1, "species": "Palm"}]
+    assert [row["species_id"] for row in db.table("trees").rows] == [1, 1]
+
+
 def test_insert_encoding(tmpdir):
     db_path = str(tmpdir / "test.db")
     latin1_csv = (

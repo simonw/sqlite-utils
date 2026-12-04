@@ -2487,6 +2487,18 @@ After running the above, the command ``sqlite-utils schema global.db`` reveals t
     CREATE UNIQUE INDEX "idx_countries_country_name"
         ON "countries" ("country", "name");
 
+The other table is given that unique index on the extracted columns, unless it already exists and has a unique index or ``UNIQUE`` constraint covering exactly those columns.
+
+Use ``--no-index`` to never add an index to the other table:
+
+.. code-block:: bash
+
+    sqlite-utils extract global.db power_plants country country_long \
+        --table countries \
+        --no-index
+
+Without a unique index, matching values against a large table is slower and nothing stops that table from containing the same value more than once.
+
 .. note::
     In Python: :ref:`table.extract() <python_api_extract>`  CLI reference: :ref:`sqlite-utils extract <cli_ref_extract>`
 
