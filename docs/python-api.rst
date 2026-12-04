@@ -2233,6 +2233,14 @@ The lookup table is given a unique index on the extracted columns, called ``idx_
 
 If the lookup table already exists, the extracted values are matched against its existing rows and a new row is added for each value it does not have yet. It needs an ``id`` primary key and columns with the same names and types as the extracted columns. If it already has a unique index or ``UNIQUE`` constraint covering exactly those columns that index is used, otherwise one is added.
 
+Pass ``create_index=False`` to never add that index, to either a new lookup table or one that already exists:
+
+.. code-block:: python
+
+    db.table("Trees").extract("Species", create_index=False)
+
+Values are still matched against the existing rows of the lookup table. Without a unique index that matching is slower for a large lookup table, and nothing stops the lookup table from containing the same value more than once - if it does, the foreign key will reference one of those rows.
+
 .. note::
     In the CLI: :ref:`sqlite-utils extract <cli_extract>`
 

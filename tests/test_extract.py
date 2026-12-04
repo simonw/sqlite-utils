@@ -248,6 +248,87 @@ def test_extract_adds_index_if_existing_index_is_not_equivalent(fresh_db, index_
     }
 
 
+def test_extract_create_index_false_new_lookup_table(fresh_db):
+    fresh_db.table("sightings").insert_all(
+        [
+            {"id": 10, "species": "Wolf"},
+            {"id": 11, "species": "Fox"},
+            {"id": 12, "species": "Wolf"},
+            {"id": 13, "species": None},
+        ],
+        pk="id",
+    )
+    fresh_db.table("sightings").extract("species", create_index=False)
+    assert fresh_db.table("species").indexes == []
+    assert list(fresh_db.table("species").rows) == [
+        {"id": 1, "species": "Wolf"},
+        {"id": 2, "species": "Fox"},
+    ]
+    assert list(fresh_db.table("sightings").rows) == [
+        {"id": 10, "species_id": 1},
+        {"id": 11, "species_id": 2},
+        {"id": 12, "species_id": 1},
+        {"id": 13, "species_id": None},
+    ]
+
+
+def test_extract_create_index_false_existing_lookup_table(fresh_db):
+    # Values are still matched to existing rows, without duplicates, when
+    # the lookup table has no unique index and is not given one
+    fresh_db.table("species").insert_all(
+        [{"id": 1, "name": "Wolf"}, {"id": 2, "name": None}], pk="id"
+    )
+    fresh_db.table("species").create_index(["name"], index_name="not_unique")
+    fresh_db.table("sightings").insert_all(
+        [{"id": 10, "species": "Wolf"}, {"id": 11, "species": "Fox"}], pk="id"
+    )
+    fresh_db.table("individuals").insert_all(
+        [{"id": 20, "species": "Fox"}, {"id": 21, "species": "Owl"}], pk="id"
+    )
+    for table in ("sightings", "individuals"):
+        fresh_db.table(table).extract(
+            "species", rename={"species": "name"}, create_index=False
+        )
+    assert [index.name for index in fresh_db.table("species").indexes] == ["not_unique"]
+    assert list(fresh_db.table("species").rows) == [
+        {"id": 1, "name": "Wolf"},
+        {"id": 2, "name": None},
+        {"id": 3, "name": "Fox"},
+        {"id": 4, "name": "Owl"},
+    ]
+    assert list(fresh_db.table("sightings").rows) == [
+        {"id": 10, "species_id": 1},
+        {"id": 11, "species_id": 3},
+    ]
+    assert list(fresh_db.table("individuals").rows) == [
+        {"id": 20, "species_id": 3},
+        {"id": 21, "species_id": 4},
+    ]
+
+
+def test_extract_create_index_false_multiple_columns_with_nulls(fresh_db):
+    fresh_db.table("species").insert(
+        {"id": 1, "common": "Palm", "latin": None}, pk="id"
+    )
+    fresh_db.table("trees").insert_all(
+        [
+            {"id": 1, "common": "Palm", "latin": None},
+            {"id": 2, "common": "Palm", "latin": "Arecaceae"},
+            {"id": 3, "common": "Palm", "latin": None},
+        ],
+        pk="id",
+    )
+    fresh_db.table("trees").extract(
+        ["common", "latin"], table="species", create_index=False
+    )
+    assert fresh_db.table("species").indexes == []
+    assert list(fresh_db.table("species").rows) == [
+        {"id": 1, "common": "Palm", "latin": None},
+        {"id": 2, "common": "Palm", "latin": "Arecaceae"},
+    ]
+    assert [row["species_id"] for row in fresh_db.table("trees").rows] == [1, 2, 1]
+
+
 def test_extract_error_on_incompatible_existing_lookup_table(fresh_db):
     fresh_db.table("species").insert({"id": 1})
     fresh_db.table("tree").insert({"name": "Tree 1", "common_name": "Palm"})

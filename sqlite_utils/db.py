@@ -3309,6 +3309,7 @@ class Table(Queryable):
         table: str | None = None,
         fk_column: str | None = None,
         rename: dict[str, str] | None = None,
+        create_index: bool = True,
     ) -> "Table":
         """
         Extract specified columns into a separate table.
@@ -3319,6 +3320,8 @@ class Table(Queryable):
         :param table: Name of table in which the new records should be created
         :param fk_column: Name of the foreign key column to populate in the original table
         :param rename: Dictionary of columns that should be renamed when populating the new table
+        :param create_index: Set to ``False`` to never add a unique index on the extracted
+          columns to the lookup table
         """
         rename = rename or {}
         if isinstance(columns, str):
@@ -3367,10 +3370,13 @@ class Table(Queryable):
                     strict=self.strict,
                 )
             lookup_columns = [(rename.get(col) or col) for col in columns]
-            # INSERT OR IGNORE needs a unique index on these columns. An
-            # existing lookup table may have one already, under any name or
-            # as a UNIQUE constraint - if so it is reused
-            if not lookup_table._has_unique_index_on(lookup_columns):
+            # A unique index on these columns speeds up matching values to
+            # lookup rows, and stops the lookup table gaining duplicates
+            # later. An existing lookup table may have one already, under
+            # any name or as a UNIQUE constraint - if so it is reused.
+            # Nothing below depends on it: the NOT EXISTS guard is what
+            # keeps this INSERT from adding a value twice
+            if create_index and not lookup_table._has_unique_index_on(lookup_columns):
                 lookup_table.create_index(
                     lookup_columns, unique=True, if_not_exists=True
                 )
