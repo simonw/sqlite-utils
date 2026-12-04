@@ -345,6 +345,9 @@ ForeignKeysType = Iterable[ForeignKeyIndicator] | list[ForeignKeyIndicator]
 
 PrimaryKey = str | tuple[str, ...] | list[str]
 
+# Each index is a column name, or an iterable of column names for a compound index
+IndexesType = Iterable[str | Iterable[str]]
+
 
 class Default:
     pass
@@ -1726,6 +1729,7 @@ class Database:
         ignore: bool = False,
         transform: bool = False,
         strict: bool = False,
+        indexes: IndexesType | None = None,
     ) -> "Table":
         """
         Create a table with the specified name and the specified ``{column_name: type}`` columns.
@@ -1747,14 +1751,12 @@ class Database:
         :param ignore: Silently do nothing if table already exists
         :param transform: If table already exists transform it to fit the specified schema
         :param strict: Apply STRICT mode to table
+        :param indexes: Indexes to create if this creates the table, see :ref:`python_api_create_table_indexes`
         """
         # Transform table to match the new definition if table already exists:
-        if self[name].exists():
-            if ignore:
-                return self.table(name)
-            elif replace:
-                self[name].drop()
-        if transform and self[name].exists():
+        if self[name].exists() and ignore:
+            return self.table(name)
+        if transform and not replace and self[name].exists():
             table = self.table(name)
             should_transform = False
             # First add missing columns and figure out columns to drop
@@ -1821,21 +1823,48 @@ class Database:
                     pk=pk,
                 )
             return table
-        sql = self.create_table_sql(
-            name=name,
-            columns=columns,
-            pk=pk,
-            foreign_keys=foreign_keys,
-            column_order=column_order,
-            not_null=not_null,
-            defaults=defaults,
-            hash_id=hash_id,
-            hash_id_columns=hash_id_columns,
-            extracts=extracts,
-            if_not_exists=if_not_exists,
-            strict=strict,
-        )
-        self.execute(sql)
+        # A single transaction, so if the table or one of its indexes cannot be
+        # created nothing is changed - not even the drop for replace=True
+        with self.atomic():
+            if replace and self[name].exists():
+                self[name].drop()
+            # Indexes are only created along with the table - so not when
+            # if_not_exists=True finds that the table already exists
+            new_indexes = (
+                [] if indexes is None or self[name].exists() else list(indexes)
+            )
+            sql = self.create_table_sql(
+                name=name,
+                columns=columns,
+                pk=pk,
+                foreign_keys=foreign_keys,
+                column_order=column_order,
+                not_null=not_null,
+                defaults=defaults,
+                hash_id=hash_id,
+                hash_id_columns=hash_id_columns,
+                extracts=extracts,
+                if_not_exists=if_not_exists,
+                strict=strict,
+            )
+            self.execute(sql)
+            if new_indexes:
+                table = self.table(name)
+                table_columns = table.columns_dict
+                for index in new_indexes:
+                    index_columns = [index] if isinstance(index, str) else list(index)
+                    # SQLite would index an unknown "column" as a string literal
+                    invalid_columns = [
+                        column
+                        for column in index_columns
+                        if resolve_casing(column, table_columns) not in table_columns
+                    ]
+                    if invalid_columns:
+                        raise InvalidColumns(
+                            f"Invalid index columns {invalid_columns} for table "
+                            f"{name} with columns {list(table_columns)}"
+                        )
+                    table.create_index(index_columns)
         return self.table(
             name,
             pk=pk,
@@ -1845,6 +1874,7 @@ class Database:
             defaults=defaults,
             hash_id=hash_id,
             hash_id_columns=hash_id_columns,
+            indexes=indexes,
         )
 
     def rename_table(self, name: str, new_name: str) -> None:
@@ -2287,6 +2317,7 @@ class Table(Queryable):
     :param conversions: Dictionary of column names and conversion functions
     :param columns: Dictionary of column names to column types
     :param strict: If True, apply STRICT mode to table
+    :param indexes: List of indexes to create along with the table
     """
 
     #: The ``rowid`` of the last inserted, updated or selected row.
@@ -2313,6 +2344,7 @@ class Table(Queryable):
         conversions: dict | None = None,
         columns: dict[str, Any] | None = None,
         strict: bool = False,
+        indexes: IndexesType | None = None,
     ):
         super().__init__(db, name)
         self._defaults = {
@@ -2331,6 +2363,7 @@ class Table(Queryable):
             "conversions": conversions or {},
             "columns": columns,
             "strict": strict,
+            "indexes": indexes,
         }
 
     def __repr__(self) -> str:
@@ -2565,6 +2598,7 @@ class Table(Queryable):
         ignore: bool = False,
         transform: bool = False,
         strict: bool | Default | None = DEFAULT,
+        indexes: IndexesType | Default | None = DEFAULT,
     ) -> "Table":
         """
         Create a table with the specified columns.
@@ -2585,6 +2619,7 @@ class Table(Queryable):
         :param ignore: Silently do nothing if table already exists
         :param transform: If table already exists transform it to fit the specified schema
         :param strict: Apply STRICT mode to table
+        :param indexes: Indexes to create if this creates the table, see :ref:`python_api_create_table_indexes`
         """
         # Resolve defaults from _defaults (issue #655)
         pk = self.value_or_default("pk", pk)
@@ -2596,6 +2631,7 @@ class Table(Queryable):
         hash_id_columns = self.value_or_default("hash_id_columns", hash_id_columns)
         extracts = self.value_or_default("extracts", extracts)
         strict = self.value_or_default("strict", strict)
+        indexes = self.value_or_default("indexes", indexes)
 
         # Store configuration in _defaults for subsequent operations (issue #655)
         # Don't store pk if hash_id is set, since pk is derived from hash_id in that case
@@ -2617,6 +2653,8 @@ class Table(Queryable):
             self._defaults["extracts"] = extracts
         if strict:
             self._defaults["strict"] = strict
+        if indexes is not None:
+            self._defaults["indexes"] = indexes
 
         columns = {name: value for (name, value) in columns.items()}
         with self.db.atomic():
@@ -2636,6 +2674,7 @@ class Table(Queryable):
                 ignore=ignore,
                 transform=transform,
                 strict=cast(bool, strict),
+                indexes=indexes,
             )
         return self
 
@@ -4778,6 +4817,7 @@ class Table(Queryable):
         conversions: dict[str, str] | Default | None = DEFAULT,
         columns: dict[str, Any] | Default | None = DEFAULT,
         strict: bool | Default | None = DEFAULT,
+        indexes: IndexesType | Default | None = DEFAULT,
     ) -> "Table":
         """
         Insert a single record into the table. The table will be created with a schema that matches
@@ -4811,6 +4851,8 @@ class Table(Queryable):
         :param columns: Dictionary over-riding the detected types used for the columns, for example
           ``{"age": int, "weight": float}``.
         :param strict: Boolean, apply STRICT mode if creating the table.
+        :param indexes: List of indexes to create if creating the table, each one a column name
+          or a tuple of column names. See :ref:`python_api_create_table_indexes`.
         """
         return self.insert_all(
             [record],
@@ -4828,6 +4870,7 @@ class Table(Queryable):
             conversions=conversions,
             columns=columns,
             strict=strict,
+            indexes=indexes,
         )
 
     def insert_all(
@@ -4851,6 +4894,7 @@ class Table(Queryable):
         upsert: bool = False,
         analyze: bool = False,
         strict: bool | Default | None = DEFAULT,
+        indexes: IndexesType | Default | None = DEFAULT,
     ) -> "Table":
         """
         Like ``.insert()`` but takes a list of records and ensures that the table
@@ -4873,6 +4917,7 @@ class Table(Queryable):
         conversions = self.value_or_default("conversions", conversions) or {}
         columns = self.value_or_default("columns", columns)
         strict = self.value_or_default("strict", strict)
+        indexes = self.value_or_default("indexes", indexes)
 
         if hash_id_columns and hash_id is None:
             hash_id = "id"
@@ -5020,6 +5065,7 @@ class Table(Queryable):
                         hash_id_columns=hash_id_columns,
                         extracts=extracts,
                         strict=strict,
+                        indexes=indexes,
                     )
                 if list_mode:
                     # In list mode, columns are already known
@@ -5219,6 +5265,7 @@ class Table(Queryable):
         conversions: dict[str, str] | Default | None = DEFAULT,
         columns: dict[str, Any] | Default | None = DEFAULT,
         strict: bool | Default | None = DEFAULT,
+        indexes: IndexesType | Default | None = DEFAULT,
     ) -> "Table":
         """
         Like ``.insert()`` but performs an ``UPSERT``, where records are inserted if they do
@@ -5240,6 +5287,7 @@ class Table(Queryable):
             conversions=conversions,
             columns=columns,
             strict=strict,
+            indexes=indexes,
         )
 
     def upsert_all(
@@ -5259,6 +5307,7 @@ class Table(Queryable):
         columns: dict[str, Any] | Default | None = DEFAULT,
         analyze: bool = False,
         strict: bool | Default | None = DEFAULT,
+        indexes: IndexesType | Default | None = DEFAULT,
     ) -> "Table":
         """
         Like ``.upsert()`` but can be applied to a list of records.
@@ -5280,6 +5329,7 @@ class Table(Queryable):
             upsert=True,
             analyze=analyze,
             strict=strict,
+            indexes=indexes,
         )
 
     def add_missing_columns(self, records: Iterable[dict[str, Any]]) -> "Table":
@@ -5303,6 +5353,7 @@ class Table(Queryable):
         conversions: dict[str, str] | None = None,
         columns: dict[str, Any] | None = None,
         strict: bool | None = False,
+        indexes: IndexesType | None = None,
     ):
         """
         Create or populate a lookup table with the specified values.
@@ -5366,6 +5417,7 @@ class Table(Queryable):
                     conversions=conversions,
                     columns=columns,
                     strict=strict,
+                    indexes=indexes,
                 ).last_pk
         else:
             pk = self.insert(
@@ -5379,8 +5431,10 @@ class Table(Queryable):
                 conversions=conversions,
                 columns=columns,
                 strict=strict,
+                indexes=indexes,
             ).last_pk
-            self.create_index(lookup_values.keys(), unique=True)
+            # find_unique_name=True in case indexes= already used the default name
+            self.create_index(lookup_values.keys(), unique=True, find_unique_name=True)
             return pk
 
     def m2m(

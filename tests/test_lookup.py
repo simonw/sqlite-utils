@@ -154,6 +154,28 @@ def test_lookup_with_extra_insert_parameters(fresh_db):
     ]
 
 
+def test_lookup_new_table_indexes(fresh_db):
+    items = fresh_db.table("items")
+    first_id = items.lookup({"_item_id": "a"}, {"_version": 1}, indexes=["_version"])
+    second_id = items.lookup({"_item_id": "b"}, {"_version": 2}, indexes=["_version"])
+    assert first_id != second_id
+    assert {index.name: (index.columns, index.unique) for index in items.indexes} == {
+        "idx_items__item_id": (["_item_id"], 1),
+        "idx_items__version": (["_version"], 0),
+    }
+
+
+def test_lookup_new_table_indexes_on_lookup_columns(fresh_db):
+    # The unique index lookup() creates must not clash with indexes=
+    species = fresh_db.table("species")
+    palm_id = species.lookup({"name": "Palm"}, indexes=["name"])
+    assert species.lookup({"name": "Palm"}, indexes=["name"]) == palm_id
+    assert {index.name: (index.columns, index.unique) for index in species.indexes} == {
+        "idx_species_name": (["name"], 0),
+        "idx_species_name_2": (["name"], 1),
+    }
+
+
 @pytest.mark.parametrize("strict", (False, True))
 def test_lookup_new_table_strict(fresh_db, strict):
     fresh_db.table("species").lookup({"name": "Palm"}, strict=strict)
