@@ -41,6 +41,15 @@ else:
         OperationalError = dbapi2.OperationalError
 
 
+np: Any = None
+try:
+    np = importlib.import_module("numpy")
+except ImportError:
+    np = None
+
+_NUMPY_BOOL_TYPE: type | None = getattr(np, "bool_", None)
+
+
 SPATIALITE_PATHS = (
     "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
     "/usr/lib/aarch64-linux-gnu/mod_spatialite.so",
@@ -142,6 +151,9 @@ def types_for_column_types(
 ) -> dict[str, type]:
     column_types: dict[str, type] = {}
     for key, types in all_column_types.items():
+        if _NUMPY_BOOL_TYPE is not None and _NUMPY_BOOL_TYPE in types:
+            types.remove(_NUMPY_BOOL_TYPE)
+            types.add(bool)
         # Ignore null values if at least one other type present:
         if len(types) > 1:
             types.discard(None.__class__)

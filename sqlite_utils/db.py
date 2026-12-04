@@ -49,6 +49,7 @@ from .utils import (
     dedupe_keys,
     find_spatialite,
     hash_record,
+    np,
     progressbar,
     sqlite3,
     suggest_column_types,
@@ -173,12 +174,6 @@ try:
     pd = importlib.import_module("pandas")
 except ImportError:
     pd = None
-
-np: Any = None
-try:
-    np = importlib.import_module("numpy")
-except ImportError:
-    np = None
 
 Column = namedtuple(
     "Column", ("cid", "name", "type", "notnull", "default_value", "is_pk")
@@ -411,6 +406,7 @@ if np:
     try:
         COLUMN_TYPE_MAPPING.update(
             {
+                np.bool_: "INTEGER",
                 np.int8: "INTEGER",
                 np.int16: "INTEGER",
                 np.int32: "INTEGER",
@@ -5347,11 +5343,19 @@ class Table(Queryable):
                 self.create_index(lookup_values.keys(), unique=True)
             # IS rather than = so that null values are matched correctly
             wheres = [f"{quote_identifier(column)} IS ?" for column in lookup_values]
-            rows = list(
-                self.rows_where(
-                    " and ".join(wheres), [value for _, value in lookup_values.items()]
-                )
-            )
+            where = " and ".join(wheres)
+            raw_params = list(lookup_values.values())
+            params = []
+            has_numpy_bool = False
+            for value in raw_params:
+                if np is not None and isinstance(value, np.bool_):
+                    value = jsonify_if_needed(value)
+                    has_numpy_bool = True
+                params.append(value)
+            rows = list(self.rows_where(where, params))
+            if not rows and has_numpy_bool:
+                # Older versions let SQLite bind NumPy booleans as one-byte blobs.
+                rows = list(self.rows_where(where, raw_params))
             try:
                 return rows[0][resolve_casing(pk, rows[0])]
             except IndexError:
@@ -5697,7 +5701,7 @@ class View(Queryable):
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
-    if np is not None and isinstance(value, (np.integer, np.floating)):
+    if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
     if isinstance(value, (dict, list, tuple)):

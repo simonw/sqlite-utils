@@ -1822,3 +1822,21 @@ def test_insert_raw_numpy_scalars(fresh_db):
         ("integer", "real"),
         ("integer", "real"),
     ]
+
+
+@pytest.mark.parametrize("schema", ["inferred", "python_bool", "numpy_bool", "mixed"])
+def test_insert_numpy_booleans(fresh_db, schema):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("t")
+    if schema == "python_bool":
+        table.create({"enabled": bool})
+    elif schema == "numpy_bool":
+        table.create({"enabled": np.bool_})
+
+    values = [True if schema == "mixed" else np.bool_(True), np.bool_(False)]
+    table.insert_all([{"enabled": value} for value in values])
+
+    assert table.columns_dict == {"enabled": int}
+    assert fresh_db.execute(
+        "select enabled, typeof(enabled) from t order by rowid"
+    ).fetchall() == [(1, "integer"), (0, "integer")]
