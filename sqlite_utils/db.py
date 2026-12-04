@@ -1754,12 +1754,9 @@ class Database:
         :param indexes: Indexes to create if this creates the table, see :ref:`python_api_create_table_indexes`
         """
         # Transform table to match the new definition if table already exists:
-        if self[name].exists():
-            if ignore:
-                return self.table(name)
-            elif replace:
-                self[name].drop()
-        if transform and self[name].exists():
+        if self[name].exists() and ignore:
+            return self.table(name)
+        if transform and not replace and self[name].exists():
             table = self.table(name)
             should_transform = False
             # First add missing columns and figure out columns to drop
@@ -1826,25 +1823,30 @@ class Database:
                     pk=pk,
                 )
             return table
-        # Indexes are only created along with the table - so not when
-        # if_not_exists=True finds that the table already exists
-        new_indexes = [] if indexes is None or self[name].exists() else list(indexes)
-        sql = self.create_table_sql(
-            name=name,
-            columns=columns,
-            pk=pk,
-            foreign_keys=foreign_keys,
-            column_order=column_order,
-            not_null=not_null,
-            defaults=defaults,
-            hash_id=hash_id,
-            hash_id_columns=hash_id_columns,
-            extracts=extracts,
-            if_not_exists=if_not_exists,
-            strict=strict,
-        )
-        # Roll back the new table if one of its indexes cannot be created
+        # A single transaction, so if the table or one of its indexes cannot be
+        # created nothing is changed - not even the drop for replace=True
         with self.atomic():
+            if replace and self[name].exists():
+                self[name].drop()
+            # Indexes are only created along with the table - so not when
+            # if_not_exists=True finds that the table already exists
+            new_indexes = (
+                [] if indexes is None or self[name].exists() else list(indexes)
+            )
+            sql = self.create_table_sql(
+                name=name,
+                columns=columns,
+                pk=pk,
+                foreign_keys=foreign_keys,
+                column_order=column_order,
+                not_null=not_null,
+                defaults=defaults,
+                hash_id=hash_id,
+                hash_id_columns=hash_id_columns,
+                extracts=extracts,
+                if_not_exists=if_not_exists,
+                strict=strict,
+            )
             self.execute(sql)
             if new_indexes:
                 table = self.table(name)

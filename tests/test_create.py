@@ -1669,6 +1669,17 @@ def test_create_indexes_invalid_column(fresh_db, use_create_table):
     assert not fresh_db.table("dogs").exists()
 
 
+def test_create_indexes_invalid_column_replace_keeps_table(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id")
+    with pytest.raises(InvalidColumns):
+        fresh_db.create_table(
+            "dogs", {"id": int, "name": str}, pk="id", replace=True, indexes=["nope"]
+        )
+    # The table dropped by replace=True is restored
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo"}]
+
+
 def test_indexes_table_configuration(fresh_db):
     table = fresh_db.table("dogs", pk="id", indexes=["name"])
     table.insert({"id": 1, "name": "Cleo"})

@@ -1053,7 +1053,7 @@ The methods that take this argument are:
 * ``table.upsert_all(...)``
 * ``table.lookup(...)``
 
-A ``sqlite_utils.db.InvalidColumns`` exception will be raised if an index refers to a column that the new table does not have. If an index cannot be created, the table is not created either.
+A ``sqlite_utils.db.InvalidColumns`` exception will be raised if an index refers to a column that the new table does not have. If an index cannot be created, the table is not created either, and any existing table that ``replace=True`` would have dropped is kept.
 
 Tables that already exist are left unchanged, including when ``.create()`` is called with ``ignore=True``, ``if_not_exists=True`` or ``transform=True``. Use :ref:`table.create_index() <python_api_create_index>` to add an index to an existing table.
 
