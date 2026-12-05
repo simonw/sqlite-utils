@@ -5,6 +5,7 @@ Tests for list-based iteration in insert_all and upsert_all
 import pytest
 
 from sqlite_utils import Database
+from sqlite_utils.utils import hash_record
 
 
 def test_insert_all_list_mode_basic():
@@ -287,3 +288,54 @@ def test_list_mode_single_record_upsert_last_pk():
 
     # Verify last_pk is populated correctly
     assert table.last_pk == 1
+
+
+@pytest.mark.parametrize(
+    "method,use_old_upsert",
+    (("insert_all", False), ("upsert_all", False), ("upsert_all", True)),
+)
+def test_list_mode_hash_id(method, use_old_upsert):
+    db = Database(memory=True, use_old_upsert=use_old_upsert)
+    table = db.table("dogs")
+    getattr(table, method)([["name", "twitter"], ["Cleo", "cleopaws"]], hash_id="id")
+    assert list(table.rows) == [
+        {
+            "id": "f501265970505d9825d8d9f590bfab3519fb20b1",
+            "name": "Cleo",
+            "twitter": "cleopaws",
+        }
+    ]
+    assert table.last_pk == "f501265970505d9825d8d9f590bfab3519fb20b1"
+
+
+@pytest.mark.parametrize("kwargs", ({"hash_id": "id"}, {"hash_id_columns": ["name"]}))
+def test_list_mode_hash_id_matches_dict_mode(kwargs):
+    records = [
+        {"name": "Cleo", "age": 5, "tags": ["good", "dog"]},
+        {"name": "Pancakes", "age": 5, "tags": None},
+    ]
+    dict_db = Database(memory=True)
+    dict_db.table("dogs").insert_all(records, **kwargs)
+    list_db = Database(memory=True)
+    list_db.table("dogs").insert_all(
+        [
+            ["name", "age", "tags"],
+            ["Cleo", 5, ["good", "dog"]],
+            # Short rows are padded with None
+            ["Pancakes", 5],
+        ],
+        **kwargs,
+    )
+    assert list(list_db.table("dogs").rows) == list(dict_db.table("dogs").rows)
+
+
+def test_list_mode_hash_id_ignore_short_row_last_pk():
+    db = Database(memory=True)
+    table = db.table("dogs")
+    table.insert_all([["name", "twitter"], ["Pancakes", "pancakes"]], hash_id="id")
+    # A short row is padded with None before it is hashed
+    table.insert_all([["name", "twitter"], ["Cleo"]], hash_id="id")
+    stored_id = table.last_pk
+    assert stored_id == hash_record({"name": "Cleo", "twitter": None})
+    table.insert_all([["name", "twitter"], ["Cleo"]], hash_id="id", ignore=True)
+    assert table.last_pk == stored_id
