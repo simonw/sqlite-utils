@@ -3768,9 +3768,6 @@ class Table(Queryable):
                         BEGIN
                             UPDATE {counts_table} SET count = coalesce(count, 0) {delta}
                                 WHERE "table" = {table_name};
-                            INSERT INTO {counts_table}
-                                SELECT {table_name}, (SELECT count(*) FROM {table})
-                                WHERE changes() = 0;
                         END;
                     """))
             self.db._executescript("\n".join(statements))

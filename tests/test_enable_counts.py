@@ -41,16 +41,40 @@ def test_cached_counts_with_ignore(fresh_db):
     assert table.count == table.execute_count() == 1
 
 
-def test_cached_counts_missing_row(fresh_db):
-    table = fresh_db.table("items").insert_all([{"id": 1}, {"id": 2}], pk="id")
-    table.enable_counts()
+@pytest.mark.parametrize("enable_first", [True, False])
+def test_cached_counts_missing_row_with_nested_writes(fresh_db, enable_first):
+    table = fresh_db.table("items").create({"id": int}, pk="id")
+    if enable_first:
+        table.enable_counts()
+    fresh_db.executescript("""
+        CREATE TRIGGER add_pair AFTER INSERT ON items WHEN new.id = 1 BEGIN
+            INSERT INTO items VALUES (2);
+        END;
+        CREATE TRIGGER remove_pair AFTER DELETE ON items WHEN old.id = 1 BEGIN
+            DELETE FROM items WHERE id = 2;
+        END;
+    """)
+    if not enable_first:
+        table.enable_counts()
+
     counts = fresh_db.table("_counts")
     counts.delete("items")
-    table.insert({"id": 3}, ignore=True)
-    assert fresh_db.cached_counts() == {"items": 3}
-    counts.delete("items")
-    table.delete(3)
+    table.insert({"id": 1}, ignore=True)
+    assert table.count == table.execute_count() == 2
+    assert fresh_db.cached_counts() == {}
+    fresh_db.reset_counts()
     assert fresh_db.cached_counts() == {"items": 2}
+
+    counts.delete("items")
+    table.delete(1)
+    assert table.count == table.execute_count() == 0
+    assert fresh_db.cached_counts() == {}
+    fresh_db.reset_counts()
+    assert fresh_db.cached_counts() == {"items": 0}
+    table.insert({"id": 1}, ignore=True)
+    assert fresh_db.cached_counts() == {"items": 2}
+    table.delete(1)
+    assert fresh_db.cached_counts() == {"items": 0}
 
 
 @pytest.mark.parametrize("identifier", ['"{}"', "[{}]"])
