@@ -487,6 +487,19 @@ CREATE TABLE IF NOT EXISTS "{}"(
 );
 """.strip()
 
+# Stored sqlite_master SQL of the count triggers created by previous releases.
+_LEGACY_COUNTS_TRIGGER_SQL = """CREATE TRIGGER {trigger} AFTER {event} ON {table}
+BEGIN
+    INSERT OR REPLACE INTO {counts}
+    VALUES (
+        {name},
+        COALESCE(
+            (SELECT count FROM {counts} WHERE {column} = {name}),
+        0
+        ) {delta}
+    );
+END"""
+
 
 _TRANSACTION_CONTROL_KEYWORDS = {
     "BEGIN",
@@ -3715,51 +3728,52 @@ class Table(Queryable):
 
         See :ref:`python_api_cached_table_counts` for details.
         """
-        sql = (
-            textwrap.dedent("""
-        {create_counts_table}
-        CREATE TRIGGER IF NOT EXISTS {trigger_insert} AFTER INSERT ON {table}
-        BEGIN
-            INSERT OR REPLACE INTO {counts_table}
-            VALUES (
-                {table_quoted},
-                COALESCE(
-                    (SELECT count FROM {counts_table} WHERE "table" = {table_quoted}),
-                0
-                ) + 1
-            );
-        END;
-        CREATE TRIGGER IF NOT EXISTS {trigger_delete} AFTER DELETE ON {table}
-        BEGIN
-            INSERT OR REPLACE INTO {counts_table}
-            VALUES (
-                {table_quoted},
-                COALESCE(
-                    (SELECT count FROM {counts_table} WHERE "table" = {table_quoted}),
-                0
-                ) - 1
-            );
-        END;
-        INSERT OR REPLACE INTO _counts VALUES ({table_quoted}, (select count(*) from {table}));
-        """)
-            .strip()
-            .format(
-                create_counts_table=_COUNTS_TABLE_CREATE_SQL.format(
-                    self.db._counts_table_name
-                ),
-                counts_table=quote_identifier(self.db._counts_table_name),
-                table=quote_identifier(self.name),
-                table_quoted=self.db.quote(self.name),
-                trigger_insert=quote_identifier(
-                    self.name + self.db._counts_table_name + "_insert"
-                ),
-                trigger_delete=quote_identifier(
-                    self.name + self.db._counts_table_name + "_delete"
-                ),
-            )
-        )
+        table = quote_identifier(self.name)
+        table_name = self.db.quote(self.name)
+        counts_table = quote_identifier(self.db._counts_table_name)
         with self.db.atomic():
-            self.db._executescript(sql)
+            # Seed the count and take the write lock before reading the triggers.
+            self.db._executescript(
+                _COUNTS_TABLE_CREATE_SQL.format(self.db._counts_table_name)
+                + f"\nINSERT OR REPLACE INTO {counts_table} VALUES ({table_name}, (SELECT count(*) FROM {table}));"
+            )
+            statements = []
+            existing_triggers = self.triggers_dict
+            for event, delta in (("INSERT", "+ 1"), ("DELETE", "- 1")):
+                name = f"{self.name}{self.db._counts_table_name}_{event.lower()}"
+                trigger = quote_identifier(name)
+                if existing_sql := existing_triggers.get(name):
+                    # Before 4.0 identifiers used square brackets. Only replace
+                    # our old definition, as a user trigger can share this name.
+                    quote = (
+                        "[{}]".format
+                        if existing_sql.startswith("CREATE TRIGGER [")
+                        else quote_identifier
+                    )
+                    if existing_sql != _LEGACY_COUNTS_TRIGGER_SQL.format(
+                        trigger=quote(name),
+                        event=event,
+                        table=quote(self.name),
+                        counts=quote(self.db._counts_table_name),
+                        name=table_name,
+                        column=quote("table"),
+                        delta=delta,
+                    ):
+                        continue
+                    statements.append(f"DROP TRIGGER main.{trigger};")
+                # An outer INSERT OR IGNORE overrides a trigger's OR REPLACE.
+                # Updating the existing row avoids a conflicting insert.
+                statements.append(textwrap.dedent(f"""
+                        CREATE TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON {table}
+                        BEGIN
+                            UPDATE {counts_table} SET count = coalesce(count, 0) {delta}
+                                WHERE "table" = {table_name};
+                            INSERT INTO {counts_table}
+                                SELECT {table_name}, (SELECT count(*) FROM {table})
+                                WHERE changes() = 0;
+                        END;
+                    """))
+            self.db._executescript("\n".join(statements))
         self.db.use_counts_table = True
 
     @property
