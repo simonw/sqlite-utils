@@ -3062,6 +3062,8 @@ You can enable cached counts for every table in a database (except for virtual t
 
 Once enabled, table counts will be stored in the ``_counts`` table. The count records will be automatically kept up-to-date by the triggers when rows are added or deleted to the table.
 
+To upgrade existing count triggers, call ``table.enable_counts()`` again. This refreshes the table's cached count.
+
 To access these counts you can query the ``_counts`` table directly or you can use the ``db.cached_counts()`` method. This method returns a dictionary mapping tables to their counts::
 
     >>> db.cached_counts()
@@ -3088,7 +3090,7 @@ If the property is ``True`` any calls to the ``table.count`` property will first
 
 Calling the ``.enable_counts()`` method on a database or table object will set ``use_counts_table`` to ``True`` for the lifetime of that database object.
 
-If the ``_counts`` table ever becomes out-of-sync with the actual table counts you can repair it using the ``.reset_counts()`` method:
+If a count record is missing, ``table.count`` continues to use ``count(*)`` until the record is restored. To restore missing or out-of-sync counts, use the ``.reset_counts()`` method:
 
 .. code-block:: python
 
