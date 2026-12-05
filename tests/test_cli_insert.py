@@ -235,6 +235,20 @@ def test_insert_csv_tsv(content, options, db_path, tmpdir):
     assert [{"foo": "1", "bar": "2", "baz": "cat,dog"}] == list(db.table("data").rows)
 
 
+@pytest.mark.parametrize("options", (["--csv"], ["--tsv"]))
+def test_insert_csv_tsv_rejects_duplicate_headers(options, db_path):
+    delimiter = "\t" if "--tsv" in options else ","
+    content = f"name{delimiter}name\ndog{delimiter}cat\n"
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", "-"] + options,
+        input=content.encode("utf-8"),
+    )
+    assert result.exit_code == 1
+    assert result.output.strip() == "Error: Duplicate column names: name"
+    assert not Database(db_path).table("data").exists()
+
+
 @pytest.mark.parametrize("fmt_opt", (["--csv"], ["--tsv"]))
 def test_insert_csv_tsv_preserves_carriage_returns_in_quoted_fields(fmt_opt, db_path):
     delimiter = "\t" if "--tsv" in fmt_opt else ","

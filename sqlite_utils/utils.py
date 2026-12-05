@@ -260,11 +260,32 @@ class RowError(Exception):
     pass
 
 
+def _duplicate_headers(headers: Iterable[Any]) -> list[Any]:
+    seen = set()
+    duplicates = []
+    for header in headers:
+        if header in seen:
+            if header not in duplicates:
+                duplicates.append(header)
+        else:
+            seen.add(header)
+    return duplicates
+
+
 def _extra_key_strategy(
     reader: Iterable[dict[str | None, object]],
     ignore_extras: bool | None = False,
     extras_key: str | None = None,
 ) -> Iterable[Row]:
+    # DictReader silently keeps only the last value for a duplicate header,
+    # so reject those instead of losing data
+    fieldnames = getattr(reader, "fieldnames", None)
+    if fieldnames:
+        duplicates = _duplicate_headers(fieldnames)
+        if duplicates:
+            raise RowError(
+                "Duplicate column names: {}".format(", ".join(map(str, duplicates)))
+            )
     # Logic for handling CSV rows with more values than there are headings
     for row in reader:
         # DictReader adds a 'None' key with extra row values

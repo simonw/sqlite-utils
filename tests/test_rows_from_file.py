@@ -255,3 +255,17 @@ def test_rows_from_file_preserves_carriage_returns_in_quoted_fields(
     rows, detected_format = rows_from_file(BytesIO(file_bytes), format=expected_format)
     assert detected_format == expected_format
     assert list(rows) == expected_rows
+
+
+@pytest.mark.parametrize(
+    "input,format_used",
+    (
+        (b"id,id\n1,2", Format.CSV),
+        (b"id\tid\n1\t2", Format.TSV),
+    ),
+)
+def test_rows_from_file_rejects_duplicate_headers(input, format_used):
+    rows, detected_format = rows_from_file(BytesIO(input), format=format_used)
+    assert detected_format == format_used
+    with pytest.raises(RowError, match="Duplicate column names: id"):
+        list(rows)

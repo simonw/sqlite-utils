@@ -38,8 +38,10 @@ from sqlite_utils.utils import maximize_csv_field_size_limit
 from .utils import (
     Format,
     OperationalError,
+    RowError,
     TypeTracker,
     _compile_code,
+    _duplicate_headers,
     chunks,
     decode_base64_values,
     dedupe_keys,
@@ -1259,6 +1261,11 @@ def insert_upsert_implementation(
                 reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
+                duplicates = _duplicate_headers(headers)
+                if duplicates:
+                    raise click.ClickException(
+                        "Duplicate column names: {}".format(", ".join(duplicates))
+                    )
             if empty_null:
                 docs = (
                     dict(zip(headers, [None if cell == "" else cell for cell in row]))
@@ -2211,6 +2218,8 @@ def memory(
                         view_name,
                         f"select * from {quote_identifier(file_table)}",
                     )
+        except RowError as ex:
+            raise click.ClickException(str(ex))
         finally:
             if should_close_fp and fp:
                 fp.close()
