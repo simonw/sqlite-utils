@@ -4443,18 +4443,21 @@ class Table(Queryable):
         values = []
 
         if list_mode:
-            # In list mode, records are already lists of values
-            num_columns = len(all_columns)
+            # In list mode, records are already lists of values. A hash_id
+            # column is first in all_columns but is not part of the records.
+            record_columns = all_columns[1:] if hash_id else all_columns
+            num_columns = len(record_columns)
             has_extracts = bool(extracts)
             for record in chunk:
                 # Pad short records with None, truncate long ones
-                record_len = len(record)
-                if record_len < num_columns:
-                    record_values = [jsonify_if_needed(v) for v in record] + [None] * (
-                        num_columns - record_len
+                record = list(record[:num_columns])
+                record += [None] * (num_columns - len(record))
+                if hash_id:
+                    record.insert(
+                        0,
+                        hash_record(dict(zip(record_columns, record)), hash_id_columns),
                     )
-                else:
-                    record_values = [jsonify_if_needed(v) for v in record[:num_columns]]
+                record_values = [jsonify_if_needed(v) for v in record]
                 # Only process extracts if there are any
                 if has_extracts:
                     for i, key in enumerate(all_columns):
@@ -5091,9 +5094,11 @@ class Table(Queryable):
                     # row when we can identify it from the record's primary key
                     # values, rather than leaving them stale or unset.
                     if list_mode:
-                        first_record_dict = dict(
-                            zip(column_names, cast(Sequence[Any], first_record))
-                        )
+                        values = list(cast(Sequence[Any], first_record))
+                        if hash_id:
+                            # Pad a short record with None, as when it was inserted
+                            values += [None] * (len(column_names) - len(values))
+                        first_record_dict = dict(zip(column_names, values))
                     else:
                         first_record_dict = cast(dict[str, Any], first_record)
                     if hash_id:
@@ -5171,8 +5176,12 @@ class Table(Queryable):
                     # In list mode, look up pk value by column index
                     first_record_list = cast(Sequence[Any], first_record)
                     if hash_id:
-                        # hash_id not supported in list mode for last_pk
-                        pass
+                        # Pad a short record with None, as when it was inserted
+                        values = list(first_record_list)
+                        values += [None] * (len(column_names) - len(values))
+                        self.last_pk = hash_record(
+                            dict(zip(column_names, values)), hash_id_columns
+                        )
                     elif isinstance(pk, str):
                         pk_index = column_names.index(resolve_casing(pk, column_names))
                         self.last_pk = first_record_list[pk_index]
