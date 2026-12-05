@@ -3763,13 +3763,13 @@ class Table(Queryable):
                     statements.append(f"DROP TRIGGER main.{trigger};")
                 # An outer INSERT OR IGNORE overrides a trigger's OR REPLACE.
                 # Updating the existing row avoids a conflicting insert.
-                statements.append(textwrap.dedent(f"""
-                        CREATE TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON {table}
-                        BEGIN
-                            UPDATE {counts_table} SET count = coalesce(count, 0) {delta}
-                                WHERE "table" = {table_name};
-                        END;
-                    """))
+                statements.append(
+                    f"CREATE TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON {table}\n"
+                    "BEGIN\n"
+                    f"    UPDATE {counts_table} SET count = coalesce(count, 0) {delta}\n"
+                    f'        WHERE "table" = {table_name};\n'
+                    "END;"
+                )
             self.db._executescript("\n".join(statements))
         self.db.use_counts_table = True
 

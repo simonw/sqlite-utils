@@ -30,8 +30,9 @@ def test_enable_counts_specific_table(fresh_db):
     assert list(fresh_db.table("_counts").rows) == [{"count": 0, "table": "foo"}]
 
 
-def test_cached_counts_with_ignore(fresh_db):
-    table = fresh_db.table('reader\'s "books"').create({"id": int}, pk="id")
+@pytest.mark.parametrize("table_name", ['reader\'s "books"', "items\n    archive"])
+def test_cached_counts_with_ignore(fresh_db, table_name):
+    table = fresh_db.table(table_name).create({"id": int}, pk="id")
     table.enable_counts()
     table.insert_all([{"id": 1}, {"id": 1}, {"id": 2}], ignore=True)
     assert table.count == table.execute_count() == 2
