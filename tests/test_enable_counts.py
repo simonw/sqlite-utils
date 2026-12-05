@@ -78,8 +78,10 @@ def test_cached_counts_missing_row_with_nested_writes(fresh_db, enable_first):
     assert fresh_db.cached_counts() == {"items": 0}
 
 
-@pytest.mark.parametrize("identifier", ['"{}"', "[{}]"])
-def test_enable_counts_refreshes_legacy_triggers(fresh_db, identifier):
+@pytest.mark.parametrize(
+    "identifier,rename_table", [('"{}"', False), ("[{}]", False), ("[{}]", True)]
+)
+def test_enable_counts_refreshes_legacy_triggers(fresh_db, identifier, rename_table):
     table = fresh_db.table("items").insert({"id": 1}, pk="id")
     # SQL as stored by older releases, with their respective identifier quoting.
     fresh_db.executescript(
@@ -102,6 +104,9 @@ END;""".format(
             column=identifier.format("table"),
         )
     )
+    if rename_table:
+        fresh_db.rename_table("items", "items_backup")
+        fresh_db.rename_table("items_backup", "items")
     fresh_db.executescript("""
         CREATE TEMP TABLE audit(id INTEGER);
         CREATE TEMP TRIGGER items_counts_insert AFTER INSERT ON main.items BEGIN

@@ -3750,14 +3750,20 @@ class Table(Queryable):
                         if existing_sql.startswith("CREATE TRIGGER [")
                         else quote_identifier
                     )
-                    if existing_sql != _LEGACY_COUNTS_TRIGGER_SQL.format(
-                        trigger=quote(name),
-                        event=event,
-                        table=quote(self.name),
-                        counts=quote(self.db._counts_table_name),
-                        name=table_name,
-                        column=quote("table"),
-                        delta=delta,
+                    # ALTER TABLE RENAME can double-quote the ON table while
+                    # leaving the other identifiers in square brackets.
+                    if not any(
+                        existing_sql
+                        == _LEGACY_COUNTS_TRIGGER_SQL.format(
+                            trigger=quote(name),
+                            event=event,
+                            table=old_table,
+                            counts=quote(self.db._counts_table_name),
+                            name=table_name,
+                            column=quote("table"),
+                            delta=delta,
+                        )
+                        for old_table in (quote(self.name), table)
                     ):
                         continue
                     statements.append(f"DROP TRIGGER main.{trigger};")
