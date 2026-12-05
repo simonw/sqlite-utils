@@ -3130,10 +3130,24 @@ class Table(Queryable):
         for from_, to_ in copy_from_to.items():
             old_cols.append(from_)
             new_cols.append(to_)
-        # Ensure rowid is copied too
-        if "rowid" not in new_cols:
-            new_cols.insert(0, "rowid")
-            old_cols.insert(0, "rowid")
+
+        # A declared column can shadow a rowid alias on either side of a rename.
+        def rowid_alias(columns: Iterable[str]) -> str | None:
+            declared = {fold_identifier_case(column) for column in columns}
+            return next(
+                (
+                    alias
+                    for alias in ("rowid", "_rowid_", "oid")
+                    if alias not in declared
+                ),
+                None,
+            )
+
+        source_rowid = rowid_alias(existing_columns)
+        target_rowid = rowid_alias(new_cols)
+        if source_rowid and target_rowid:
+            new_cols.insert(0, target_rowid)
+            old_cols.insert(0, source_rowid)
 
         def _copy_expr(col):
             if col in text_to_numeric_cols:

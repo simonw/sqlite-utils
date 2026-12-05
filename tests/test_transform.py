@@ -782,6 +782,25 @@ def test_transform_preserves_rowids(fresh_db, table_type):
 
 
 @pytest.mark.parametrize(
+    "rename,user_id,hidden_id",
+    [
+        ({"name": "label"}, "RowID", "oid"),
+        ({"name": "label", "RowID": "oid"}, "oid", "rowid"),
+    ],
+)
+def test_transform_preserves_shadowed_rowid(fresh_db, rename, user_id, hidden_id):
+    fresh_db.execute("create table nodes (RowID text, _rowid_ text, name text)")
+    fresh_db.execute(
+        "insert into nodes (oid, RowID, _rowid_, name) values (42, 'a', 'b', 'c')"
+    )
+    fresh_db.table("nodes").transform(rename=rename)
+    row = fresh_db.execute(
+        f"select {hidden_id}, {user_id}, _rowid_, label from nodes"
+    ).fetchone()
+    assert tuple(row) == (42, "a", "b", "c")
+
+
+@pytest.mark.parametrize(
     "initial_strict,transform_strict,expected_strict",
     (
         (False, None, False),
