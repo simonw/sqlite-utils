@@ -1195,6 +1195,8 @@ You can delete all the existing rows in the table before inserting the new recor
 
     sqlite-utils insert dogs.db dogs dogs.json --truncate
 
+An empty JSON array (``[]``) is a valid empty snapshot and clears the existing table when used with ``--truncate``. A top-level scalar such as an empty string (``""``) or ``null`` is not a snapshot and is rejected before truncation.
+
 You can add the ``--analyze`` option to run ``ANALYZE`` against the table after the rows have been inserted.
 
 .. note::
