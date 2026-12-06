@@ -3069,14 +3069,18 @@ class Table(Queryable):
         if isinstance(not_null, dict):
             # Remove any columns with a value of False
             for key, value in not_null.items():
-                # Column may have been renamed
-                key = rename.get(key) or key
+                # Column may have been renamed; resolve casing first, since
+                # SQLite identifiers are case-insensitive but rename keys are not
+                resolved = resolve_casing(key, self.columns_dict)
+                key = rename.get(resolved) or resolved
                 if value:
                     create_table_not_null.add(key)
                 else:
                     create_table_not_null.discard(key)
         elif isinstance(not_null, Iterable) and not isinstance(not_null, (str, bytes)):
-            create_table_not_null.update((rename.get(k) or k) for k in not_null)
+            for k in not_null:
+                resolved = resolve_casing(k, self.columns_dict)
+                create_table_not_null.add(rename.get(resolved) or resolved)
         elif not not_null:
             pass
         else:
