@@ -4312,13 +4312,9 @@ class Table(Queryable):
                 bar.update(1)
                 return jsonify_if_needed(fn(v))
 
-            fn_name = getattr(fn, "__name__", "fn")
-            if fn_name == "<lambda>":
-                fn_name = f"lambda_{abs(hash(fn))}"
-            # replace=True: a previous .convert() may have registered a
-            # different callable under the same name, e.g. two bound methods
-            # called "get" or two functools.partial objects
-            self.db.register_function(convert_value, name=fn_name, replace=True)
+            # Use a private, reusable name instead of shadowing SQL functions
+            # that may be used in the WHERE clause or elsewhere on this connection.
+            fn_name = f"_sqlite_utils_convert_{id(self.db.conn):x}"
             sql = "update {} set {sets}{where};".format(
                 quote_identifier(self.name),
                 sets=", ".join(
@@ -4330,7 +4326,11 @@ class Table(Queryable):
                 where=f" where {where}" if where is not None else "",
             )
             with self.db.atomic():
-                self.db.execute(sql, where_args or [])
+                self.db.conn.create_function(fn_name, 1, convert_value)
+                try:
+                    self.db.execute(sql, where_args or [])
+                finally:
+                    self.db.conn.create_function(fn_name, 1, None)
                 if drop:
                     self.transform(drop=columns)
         return self
