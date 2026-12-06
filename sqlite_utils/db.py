@@ -422,6 +422,7 @@ if np:
                 np.float16: "REAL",
                 np.float32: "REAL",
                 np.float64: "REAL",
+                np.bool_: "INTEGER",
             }
         )
     except AttributeError:
@@ -5697,7 +5698,7 @@ class View(Queryable):
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
-    if np is not None and isinstance(value, (np.integer, np.floating)):
+    if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
     if isinstance(value, (dict, list, tuple)):
