@@ -458,6 +458,21 @@ def test_transform_drop_foreign_keys(fresh_db, use_pragma_foreign_keys):
         assert fresh_db.conn.execute("PRAGMA foreign_keys").fetchone()[0]
 
 
+def test_transform_drop_foreign_keys_one_shot_iterator(fresh_db):
+    fresh_db["parents"].create({"id": int}, pk="id")
+    children = fresh_db["children"].create(
+        {"id": int, "first_parent": int, "second_parent": int},
+        pk="id",
+        foreign_keys=[
+            ("first_parent", "parents", "id"),
+            ("second_parent", "parents", "id"),
+        ],
+    )
+    keep, drop = [fk.column for fk in children.foreign_keys]
+    children.transform(drop_foreign_keys=iter([drop]))
+    assert [fk.column for fk in children.foreign_keys] == [keep]
+
+
 def test_transform_verify_foreign_keys(fresh_db):
     fresh_db.conn.execute("PRAGMA foreign_keys=ON")
     fresh_db.table("authors").insert({"id": 3, "name": "Tina"}, pk="id")

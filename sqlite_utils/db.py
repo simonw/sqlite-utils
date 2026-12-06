@@ -2941,6 +2941,11 @@ class Table(Queryable):
             create_table_foreign_keys.extend(foreign_keys)
         else:
             # Construct foreign_keys from current, plus add_foreign_keys, minus drop_foreign_keys
+            # Materialize drop_foreign_keys: fk_should_be_dropped() reads it once
+            # per existing foreign key, so a one-shot iterator would be exhausted
+            # after the first key and silently leave later keys in place.
+            if drop_foreign_keys is not None:
+                drop_foreign_keys = list(drop_foreign_keys)
             # The casing of columns in a foreign key definition can differ
             # from the casing of the columns themselves, so these comparisons
             # are all case-folded
