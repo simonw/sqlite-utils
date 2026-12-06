@@ -2166,29 +2166,24 @@ def memory(
     if (dump or save or schema or analyze) and not paths:
         paths = [sql]
         sql = None
-    stem_counts = {}
-    for i, path in enumerate(paths):
+    inputs = []
+    for path in paths:
         # Path may have a :format suffix
-        fp = None
-        should_close_fp = False
         if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
             path, suffix = path.rsplit(":", 1)
             format = Format[suffix.upper()]
         else:
             format = None
-        if path in ("-", "stdin"):
-            fp = sys.stdin.buffer
-            file_table = "stdin"
-        else:
-            file_path = pathlib.Path(path)
-            stem = file_path.stem
-            if stem_counts.get(stem):
-                file_table = f"{stem}_{stem_counts[stem]}"
-            else:
-                file_table = stem
-            stem_counts[stem] = stem_counts.get(stem, 1) + 1
-            fp = file_path.open("rb")
-            should_close_fp = True
+        inputs.append((path, format))
+
+    # Reserve literal input stems before allocating suffixes for duplicates.
+    table_names = dedupe_keys(
+        "stdin" if path in ("-", "stdin") else pathlib.Path(path).stem
+        for path, _ in inputs
+    )
+    for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
+        should_close_fp = path not in ("-", "stdin")
+        fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer
         try:
             rows, format_used = rows_from_file(fp, format=format, encoding=encoding)
             tracker = None

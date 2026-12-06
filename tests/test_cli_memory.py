@@ -317,6 +317,31 @@ def test_memory_two_files_with_same_stem(tmpdir):
     )
 
 
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("data.csv", "data.tsv", "data_2.csv"),
+        ("data.csv", "data_2.csv", "data.tsv"),
+    ],
+)
+def test_memory_generated_name_collides_with_input_stem(tmp_path, names):
+    paths = []
+    for index, name in enumerate(names, start=1):
+        path = tmp_path / name
+        path.write_text(f"source\n{index}\n")
+        paths.append(f"{path}:{path.suffix[1:]}")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            *paths,
+            "select source from t1 union all select source from t2 union all select source from t3",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"source": 1}, {"source": 2}, {"source": 3}]
+
+
 def test_memory_functions():
     result = CliRunner().invoke(
         cli.cli,
