@@ -1816,7 +1816,12 @@ class Database:
                     types=columns,
                     drop=columns_to_drop,
                     column_order=column_order,
-                    not_null=not_null,
+                    # Pass the materialized set for non-dict not_null: the
+                    # original may be a list or one-shot iterator that the
+                    # desired_not_null comprehension above already consumed.
+                    not_null=(
+                        desired_not_null if not isinstance(not_null, dict) else not_null
+                    ),
                     defaults=defaults,
                     pk=pk,
                 )
@@ -3064,19 +3069,23 @@ class Table(Queryable):
         if isinstance(not_null, dict):
             # Remove any columns with a value of False
             for key, value in not_null.items():
-                # Column may have been renamed
-                key = rename.get(key) or key
+                # Column may have been renamed; resolve casing first, since
+                # SQLite identifiers are case-insensitive but rename keys are not
+                resolved = resolve_casing(key, self.columns_dict)
+                key = rename.get(resolved) or resolved
                 if value:
                     create_table_not_null.add(key)
                 else:
                     create_table_not_null.discard(key)
-        elif isinstance(not_null, set):
-            create_table_not_null.update((rename.get(k) or k) for k in not_null)
+        elif isinstance(not_null, Iterable) and not isinstance(not_null, (str, bytes)):
+            for k in not_null:
+                resolved = resolve_casing(k, self.columns_dict)
+                create_table_not_null.add(rename.get(resolved) or resolved)
         elif not not_null:
             pass
         else:
             raise ValueError(
-                f"not_null must be a dict or a set or None, it was {not_null!r}"
+                f"not_null must be a dict, an iterable of column names or None, it was {not_null!r}"
             )
         # defaults=
         create_table_defaults = {

@@ -324,7 +324,7 @@ def test_transform_not_null_false_leaves_nullable_column_nullable(fresh_db):
     assert list(dogs.rows) == [{"id": 1, "name": "Cleo", "age": None}]
 
 
-@pytest.mark.parametrize("not_null", [{"age"}, {"age": True}])
+@pytest.mark.parametrize("not_null", [{"age"}, {"age": True}, ["AGE"], ("age",)])
 def test_transform_add_not_null_with_rename(fresh_db, not_null):
     dogs = fresh_db.table("dogs")
     dogs.insert({"id": 1, "name": "Cleo", "age": "5"}, pk="id")
