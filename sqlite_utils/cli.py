@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import pdb  # noqa: T100
+import string
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -2177,10 +2178,13 @@ def memory(
         inputs.append((path, format))
 
     # Reserve literal input stems before allocating suffixes for duplicates.
-    table_names = dedupe_keys(
+    stems = (
         "stdin" if path in ("-", "stdin") else pathlib.Path(path).stem
         for path, _ in inputs
     )
+    # SQLite folds ASCII letters only when comparing identifiers.
+    ascii_lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    table_names = dedupe_keys(stems, normalize=lambda stem: stem.translate(ascii_lower))
     for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
         should_close_fp = path not in ("-", "stdin")
         fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer

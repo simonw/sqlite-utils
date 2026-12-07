@@ -342,6 +342,33 @@ def test_memory_generated_name_collides_with_input_stem(tmp_path, names):
     assert json.loads(result.output) == [{"source": 1}, {"source": 2}, {"source": 3}]
 
 
+@pytest.mark.parametrize(
+    "stems, expected",
+    [
+        (("A", "a", "A_2"), ("A", "a_3", "A_2")),
+        (("Ä", "ä", "Ä_2"), ("Ä", "ä", "Ä_2")),
+    ],
+)
+def test_memory_stem_case_matches_sqlite_identifiers(tmp_path, stems, expected):
+    paths = []
+    for index, stem in enumerate(stems, start=1):
+        directory = tmp_path / str(index)
+        directory.mkdir()
+        path = directory / f"{stem}.csv"
+        path.write_text(f"source\n{index}\n")
+        paths.append(f"{path}:csv")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            *paths,
+            "select name from sqlite_master where type = 'table' order by rowid",
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    assert [row["name"] for row in json.loads(result.output)] == list(expected)
+
+
 def test_memory_functions():
     result = CliRunner().invoke(
         cli.cli,
