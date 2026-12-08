@@ -208,15 +208,30 @@ class UpdateWrapper:
     def __init__(self, wrapped: io.IOBase, update: Callable[[int], None]) -> None:
         self._wrapped = wrapped
         self._update = update
+        self._buffer = getattr(wrapped, "buffer", None)
+        self._position = 0
+        if self._buffer is not None:
+            try:
+                self._position = self._buffer.tell()
+            except OSError:
+                self._buffer = None
+
+    def _advance(self, data: Any) -> None:
+        if self._buffer is None:
+            self._update(len(data))
+            return
+        position = self._buffer.tell()
+        self._update(position - self._position)
+        self._position = position
 
     def __iter__(self) -> Iterator[bytes]:
         for line in self._wrapped:
-            self._update(len(line))
+            self._advance(line)
             yield line
 
     def read(self, size: int = -1) -> bytes:
         data = self._wrapped.read(size)
-        self._update(len(data))
+        self._advance(data)
         return data
 
 
