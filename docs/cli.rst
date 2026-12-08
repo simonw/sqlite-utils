@@ -558,7 +558,7 @@ Column types will be automatically detected in CSV or TSV data, as described in 
 Explicitly specifying the format
 --------------------------------
 
-By default, ``sqlite-utils memory`` will attempt to detect the incoming data format (JSON, TSV or CSV) automatically.
+By default, ``sqlite-utils memory`` will attempt to detect the incoming data format (JSON, newline-delimited JSON, TSV or CSV) automatically.
 
 You can instead specify an explicit format by adding a ``:csv``, ``:tsv``, ``:json`` or ``:nl`` (for newline-delimited JSON) suffix to the filename. For example:
 
