@@ -2307,7 +2307,7 @@ For example:
 
     db.table("niche_museums").insert({
         "name": "The Bigfoot Discovery Museum",
-        "url": "http://bigfootdiscoveryproject.com/"
+        "url": "http://bigfootdiscoveryproject.com/",
         "hours": {
             "Monday": [11, 18],
             "Wednesday": [11, 18],
