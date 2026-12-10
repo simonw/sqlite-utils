@@ -6,7 +6,6 @@ import keyword
 import os
 import pathlib
 import re
-import sys
 import tempfile
 import tokenize
 from collections.abc import Callable, Generator, Iterable, Sequence
@@ -324,20 +323,11 @@ def dry_run(db: "Database") -> Generator[DryRun, None, None]:
         yield state
     finally:
         # The authorizer would block our own ROLLBACK, so remove it first
-        _clear_authorizer(db.conn)
+        db.conn.set_authorizer(None)
         db.rollback()
 
 
 _dry_run_context = dry_run
-
-
-def _clear_authorizer(conn: Any) -> None:
-    if sys.version_info >= (3, 11):
-        conn.set_authorizer(None)
-    else:  # pragma: no cover
-        # Python 3.10 cannot remove an authorizer - install one that allows
-        # everything instead
-        conn.set_authorizer(lambda *args: _SQLITE_OK)
 
 
 def run_in_dry_run(

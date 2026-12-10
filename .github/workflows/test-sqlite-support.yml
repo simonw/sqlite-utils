@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [ubuntu-latest]
-        python-version: ["3.10"]
+        python-version: ["3.11"]
         sqlite-version: [
           "3.46",
           "3.25.3", # 2018-11-05, UPSERT but requires a conflict target
