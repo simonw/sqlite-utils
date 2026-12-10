@@ -11,6 +11,7 @@ import os
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
 from typing import (
+    IO,
     TYPE_CHECKING,
     Any,
     BinaryIO,
@@ -205,16 +206,18 @@ def decode_base64_values(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 class UpdateWrapper:
-    def __init__(self, wrapped: io.IOBase, update: Callable[[int], None]) -> None:
+    "Wraps a text stream, reporting the length of everything read from it"
+
+    def __init__(self, wrapped: IO[str], update: Callable[[int], None]) -> None:
         self._wrapped = wrapped
         self._update = update
 
-    def __iter__(self) -> Iterator[bytes]:
+    def __iter__(self) -> Iterator[str]:
         for line in self._wrapped:
             self._update(len(line))
             yield line
 
-    def read(self, size: int = -1) -> bytes:
+    def read(self, size: int = -1) -> str:
         data = self._wrapped.read(size)
         self._update(len(data))
         return data
@@ -222,8 +225,8 @@ class UpdateWrapper:
 
 @contextlib.contextmanager
 def file_progress(
-    file: io.IOBase, silent: bool = False, **kwargs: object
-) -> Generator[Union[io.IOBase, "UpdateWrapper"], None, None]:
+    file: IO[str], silent: bool = False, **kwargs: object
+) -> Generator[Union[IO[str], "UpdateWrapper"], None, None]:
     if silent:
         yield file
         return
@@ -236,7 +239,7 @@ def file_progress(
     if fileno == 0:  # 0 means stdin
         yield file
     else:
-        file_length = os.path.getsize(file.name)  # type: ignore
+        file_length = os.path.getsize(file.name)
         with click.progressbar(length=file_length, **kwargs) as bar:  # type: ignore
             yield UpdateWrapper(file, bar.update)
 
