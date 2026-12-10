@@ -4,6 +4,23 @@
  Changelog
 ===========
 
+.. _v_unreleased:
+
+Unreleased
+----------
+
+Migrations can now be created and checked from the command line. (`#1028 <https://github.com/simonw/sqlite-utils/pull/1028>`__)
+
+- The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands have a new ``--record`` option, or ``-R`` for short. Instead of changing the database, the command adds the equivalent Python API call to ``migrations.py`` as a new migration, after checking it against the database in a dry run. ``--record-to`` writes to a specific file, and ``--append`` adds a step to the most recent migration instead of creating a new one. See :ref:`migrations_record`.
+- New ``sqlite-utils create-migration`` command for adding an empty migration to ``migrations.py``. ``create-migration --from-schema`` creates a first migration that recreates the schema of an existing database. See :ref:`migrations_create` and :ref:`migrations_bootstrap`.
+- New ``sqlite-utils migrate --dry-run`` option, which applies pending migrations inside a transaction that is then rolled back, to check that they apply cleanly. In Python, use ``migrations.apply(db, dry_run=True)`` or the new :func:`~sqlite_utils.migrations.dry_run` context manager. See :ref:`migrations_dry_run`.
+- New :class:`~sqlite_utils.migrations.MigrationsFile` class for adding migrations to a ``migrations.py`` file from Python, and :func:`~sqlite_utils.migrations.schema_migration_source` function for generating a migration from an existing database. See :ref:`migrations_file`.
+- ``sqlite-utils migrate`` no longer finds ``migrations.py`` files in directories whose names start with a ``.``, in ``node_modules`` directories or in Python virtual environments, so files belonging to installed packages are not picked up. See :ref:`migrations_running`.
+
+Other changes:
+
+- Dropped support for Python 3.10, which reached end of life in October 2026. Python 3.15 is now listed as supported.
+
 .. _v4_2_2:
 
 4.2.2 (2026-11-29)

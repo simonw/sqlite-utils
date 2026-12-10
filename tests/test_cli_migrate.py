@@ -5,6 +5,7 @@ from click.testing import CliRunner
 
 import sqlite_utils
 import sqlite_utils.cli
+import sqlite_utils.cli_migrations
 
 TWO_MIGRATIONS = """
 from sqlite_utils import Migrations
@@ -124,7 +125,7 @@ def test_list_same_migration_names_in_different_sets(capsys):
     db = sqlite_utils.Database(memory=True)
     applied.apply(db)
 
-    sqlite_utils.cli._display_migration_list(db, [applied, pending])
+    sqlite_utils.cli_migrations._display_migration_list(db, [applied, pending])
 
     output = capsys.readouterr().out
     assert (
@@ -506,3 +507,57 @@ def test_list_with_legacy_class_is_read_only(tmpdir):
     db2 = sqlite_utils.Database(db_path)
     assert "_sqlite_migrations" not in db2.table_names()
     db2.close()
+
+
+@pytest.fixture
+def project_with_ignored_directories(tmp_path):
+    # Only app/migrations.py belongs to the project
+    root = tmp_path / ".project"  # A dot in the root itself is not skipped
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "migrations.py").write_text(TWO_MIGRATIONS, "utf-8")
+    ignored = [
+        ".venv/lib/python3.12/site-packages/pkg",
+        ".git/hooks",
+        "node_modules/pkg",
+        "app/node_modules/pkg",
+        "app/.hidden",
+        "venv/lib/python3.12/site-packages/pkg",
+    ]
+    for directory in ignored:
+        (root / directory).mkdir(parents=True)
+        # Would fail to load if it were found
+        (root / directory / "migrations.py").write_text("raise Exception('no')")
+    (root / "venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    return root
+
+
+def test_find_migration_files_skips_ignored_directories(
+    project_with_ignored_directories, monkeypatch
+):
+    root = project_with_ignored_directories
+    expected = [root / "app" / "migrations.py"]
+    assert sqlite_utils.cli_migrations._find_migration_files([str(root)]) == expected
+    monkeypatch.chdir(root)
+    assert sqlite_utils.cli_migrations._find_migration_files([]) == expected
+
+
+def test_find_migration_files_explicit_ignored_directory(
+    project_with_ignored_directories,
+):
+    # Naming a skipped directory explicitly searches it
+    root = project_with_ignored_directories
+    assert sqlite_utils.cli_migrations._find_migration_files(
+        [str(root / "node_modules")]
+    ) == [root / "node_modules" / "pkg" / "migrations.py"]
+
+
+def test_migrate_skips_ignored_directories(
+    project_with_ignored_directories, monkeypatch
+):
+    root = project_with_ignored_directories
+    monkeypatch.chdir(root)
+    result = CliRunner().invoke(sqlite_utils.cli.cli, ["migrate", "data.db"])
+    assert result.exit_code == 0, result.output
+    db = sqlite_utils.Database(root / "data.db")
+    assert {"foo", "bar"} <= set(db.table_names())
+    db.close()
