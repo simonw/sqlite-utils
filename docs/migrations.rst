@@ -235,7 +235,7 @@ The ``sqlite-utils create-migration`` command adds an empty migration to a ``mig
 
     sqlite-utils create-migration add_weight
 
-This appends the following to ``migrations.py`` in the current directory:
+This appends the following to ``migrations.py``:
 
 .. code-block:: python
 
@@ -243,7 +243,9 @@ This appends the following to ``migrations.py`` in the current directory:
     def add_weight(db):
         pass
 
-If the file does not exist it is created, with a migration set named after the directory containing it. Use ``--migration-set name`` to choose a different name, and ``-f path/to/migrations.py`` to use a different file. If the file defines more than one migration set, ``--migration-set`` is required.
+The command looks for a ``migrations.py`` file the same way ``sqlite-utils migrate`` does: in the current directory or any of its subdirectories. If there isn't one, it creates ``migrations.py`` in the current directory, with a migration set named after that directory. Use ``--migration-set name`` to choose a different name.
+
+If more than one ``migrations.py`` file is found the command shows an error listing them. Use ``-f path/to/migrations.py`` to pick a specific file, which will be created if it does not exist. If the file defines more than one migration set, ``--migration-set`` is required.
 
 Pass ``--no-transactional`` to register the new migration with ``transactional=False``.
 
@@ -262,7 +264,7 @@ The commands that change a database's schema can write a migration instead of ru
     sqlite-utils add-column creatures.db creatures weight float -R
     sqlite-utils migrate creatures.db
 
-``--record`` looks for a ``migrations.py`` file the same way ``sqlite-utils migrate`` does: in the current directory or any of its subdirectories. If there isn't one, it creates ``migrations.py`` in the current directory. If it finds more than one it shows an error listing them.
+``--record`` finds the ``migrations.py`` file the same way as :ref:`create-migration <migrations_create>`: in the current directory or any of its subdirectories, creating ``migrations.py`` in the current directory if there isn't one. If it finds more than one it shows an error listing them.
 
 Use ``--record-to path/to/migrations.py`` instead to write to a specific file, which will be created if it does not exist.
 

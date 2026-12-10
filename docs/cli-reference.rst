@@ -1122,6 +1122,10 @@ See :ref:`cli_create_migration`.
 
       Add a new migration function to a migrations.py file.
 
+      The migrations.py file in the current directory or one of its subdirectories
+      is used, or created in the current directory if there isn't one. Use -f/--file
+      to pick a specific file.
+
       Create an empty migration to edit by hand:
 
           sqlite-utils create-migration add_weight
@@ -1134,7 +1138,8 @@ See :ref:`cli_create_migration`.
 
     Options:
       -f, --file FILE       Migrations file to add the migration to - created if
-                            missing  [default: migrations.py]
+                            missing. Defaults to the migrations.py file in the
+                            current directory or a subdirectory
       --migration-set TEXT  Migration set to add the migration to
       --no-transactional    Register the migration with transactional=False
       --from-schema FILE    Create a migration that recreates the schema of this

@@ -4114,9 +4114,10 @@ def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
     "--file",
     "file_",
     type=click.Path(dir_okay=False, allow_dash=False),
-    default="migrations.py",
-    show_default=True,
-    help="Migrations file to add the migration to - created if missing",
+    help=(
+        "Migrations file to add the migration to - created if missing. Defaults "
+        "to the migrations.py file in the current directory or a subdirectory"
+    ),
 )
 @click.option("--migration-set", help="Migration set to add the migration to")
 @click.option(
@@ -4139,6 +4140,10 @@ def create_migration(
 ):
     """
     Add a new migration function to a migrations.py file.
+
+    The migrations.py file in the current directory or one of its
+    subdirectories is used, or created in the current directory if there
+    isn't one. Use -f/--file to pick a specific file.
 
     Create an empty migration to edit by hand:
 
@@ -4164,6 +4169,8 @@ def create_migration(
             raise click.ClickException(f"{from_schema} has no schema to recreate")
         statements = [body]
 
+    if file_ is None:
+        file_ = _find_migrations_py("-f/--file")
     file = MigrationsFile(file_)
     notes = []
     if file.is_new:

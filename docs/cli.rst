@@ -1147,13 +1147,13 @@ See :ref:`migrations_dry_run` for details.
 Creating migrations
 ===================
 
-The ``create-migration`` command adds an empty migration function to a ``migrations.py`` file in the current directory, creating the file if necessary:
+The ``create-migration`` command adds an empty migration function to the ``migrations.py`` file in the current directory or one of its subdirectories, found the same way as for :ref:`sqlite-utils migrate <cli_migrate>`. If there isn't one, ``migrations.py`` is created in the current directory:
 
 .. code-block:: bash
 
     sqlite-utils create-migration add_weight
 
-Use ``-f path/to/migrations.py`` to use a different file, and ``--migration-set name`` to choose the migration set. Pass ``--no-transactional`` to register the migration with ``transactional=False``.
+Use ``-f path/to/migrations.py`` to pick a specific file, which is required if more than one ``migrations.py`` file is found. Use ``--migration-set name`` to choose the migration set. Pass ``--no-transactional`` to register the migration with ``transactional=False``.
 
 To create a first migration that recreates the schema of an existing database, use ``--from-schema``:
 

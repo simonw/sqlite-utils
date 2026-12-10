@@ -723,6 +723,45 @@ def test_create_migration_scaffold(runner, tmp_path, monkeypatch):
     assert "Migration 'add_weight' is already registered" in result.output
 
 
+def test_create_migration_finds_migrations_file_in_subdirectory(
+    runner, tmp_path, monkeypatch
+):
+    (tmp_path / "app").mkdir()
+    migrations_py = _migrations_file(tmp_path / "app")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["create-migration", "add_weight"])
+    assert result.exit_code == 0, result.output
+    expected = os.path.join("app", "migrations.py")
+    assert f"Created migration add_weight in {expected}" in result.output
+    assert "def add_weight(db):" in migrations_py.read_text()
+    assert not (tmp_path / "migrations.py").exists()
+
+
+def test_create_migration_errors_if_more_than_one_migrations_file(
+    runner, tmp_path, monkeypatch
+):
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        _migrations_file(tmp_path / name)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["create-migration", "add_weight"])
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: Found more than one migrations.py file - use -f/--file to choose "
+        "one:\n  {}\n  {}\n".format(
+            os.path.join("one", "migrations.py"), os.path.join("two", "migrations.py")
+        )
+    )
+    # -f picks one explicitly
+    result = runner.invoke(
+        cli.cli,
+        ["create-migration", "add_weight", "-f", os.path.join("two", "migrations.py")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "add_weight" not in (tmp_path / "one" / "migrations.py").read_text()
+    assert "def add_weight(db):" in (tmp_path / "two" / "migrations.py").read_text()
+
+
 def test_create_migration_no_validate_requires_from_schema(runner, tmp_path):
     result = runner.invoke(
         cli.cli,
