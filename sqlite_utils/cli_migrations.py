@@ -25,6 +25,7 @@ from sqlite_utils.migrations import (
     run_in_dry_run,
     schema_migration_source,
 )
+from sqlite_utils.recording import Call
 from sqlite_utils.utils import _register_db_for_cleanup
 
 
@@ -42,6 +43,22 @@ class Recorder:
     no_validate: bool
     # True if path was found by searching, rather than given with --record-to
     found: bool = False
+
+    def record_call(
+        self,
+        db_path: str,
+        call: Call,
+        *,
+        default_name: str,
+        statement: str | None = None,
+    ) -> None:
+        "Record a single API call, optionally rendered as a custom statement"
+        self.record(
+            db_path,
+            [call.render() if statement is None else statement],
+            default_name=default_name,
+            imports=call.required_imports(),
+        )
 
     def record(
         self,

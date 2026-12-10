@@ -557,11 +557,11 @@ def add_column(
                 render_value(table),
                 textwrap.indent(call.render(width=80), "    "),
             )
-        recorder.record(
+        recorder.record_call(
             path,
-            [statement],
+            call,
             default_name=_migration_name("add_column", table, col_name),
-            imports=call.required_imports(),
+            statement=statement,
         )
         return
     _ensure_path_exists(path)
@@ -728,13 +728,12 @@ def create_index(
         },
     )
     if recorder:
-        recorder.record(
+        recorder.record_call(
             path,
-            [call.render()],
+            call,
             default_name=_migration_name(
                 "create_index", table, *(str(c) for c in columns)
             ),
-            imports=call.required_imports(),
         )
         return
     _ensure_path_exists(path)
@@ -1841,11 +1840,8 @@ def create_table(
         kwargs["strict"] = True
     call = Call("db.table", (table,), "create", (coltypes,), kwargs)
     if recorder:
-        recorder.record(
-            path,
-            [call.render()],
-            default_name=_migration_name("create_table", table),
-            imports=call.required_imports(),
+        recorder.record_call(
+            path, call, default_name=_migration_name("create_table", table)
         )
         return
     db = sqlite_utils.Database(path)
@@ -1927,11 +1923,8 @@ def drop_table(path, table, ignore, load_extension, recorder):
     """
     call = Call("db.table", (table,), "drop", (), {"ignore": ignore})
     if recorder:
-        recorder.record(
-            path,
-            [call.render()],
-            default_name=_migration_name("drop_table", table),
-            imports=call.required_imports(),
+        recorder.record_call(
+            path, call, default_name=_migration_name("drop_table", table)
         )
         return
     db = sqlite_utils.Database(path)
@@ -2877,11 +2870,8 @@ def transform(
     call = Call("db.table", (table,), "transform", (), kwargs)
 
     if recorder:
-        recorder.record(
-            path,
-            [call.render()],
-            default_name=_migration_name("transform", table),
-            imports=call.required_imports(),
+        recorder.record_call(
+            path, call, default_name=_migration_name("transform", table)
         )
         return
 
