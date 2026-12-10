@@ -14,10 +14,12 @@ jobs:
       matrix:
         platform: [ubuntu-latest]
         python-version: ["3.11"]
+        # Python 3.11+ needs SQLite 3.25+ for window functions, so older
+        # versions cannot be loaded. The pre-UPSERT code path for SQLite
+        # before 3.24 is still tested everywhere using use_old_upsert=True
         sqlite-version: [
           "3.46",
           "3.25.3", # 2018-11-05, UPSERT but requires a conflict target
-          "3.23.1", # 2018-04-10, before UPSERT
         ]
     steps:
     - uses: actions/checkout@v7
