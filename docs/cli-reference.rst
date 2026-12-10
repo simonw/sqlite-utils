@@ -514,7 +514,10 @@ See :ref:`cli_transform_table`.
       --sql                           Output SQL without executing it
       --load-extension TEXT           Path to SQLite extension, with optional
                                       :entrypoint
-      --record FILE                   Write this operation to a migrations file
+      -R, --record                    Write this operation to the migrations.py file
+                                      in the current directory or a subdirectory
+                                      instead of running it
+      --record-to FILE                Write this operation to this migrations file
                                       instead of running it
       --migration-name TEXT           Name for the recorded migration function
       --append                        With --record, add to the last migration
@@ -985,8 +988,11 @@ See :ref:`cli_create_table`.
       --transform               If table already exists, try to transform the schema
       --load-extension TEXT     Path to SQLite extension, with optional :entrypoint
       --strict                  Apply STRICT mode to created table
-      --record FILE             Write this operation to a migrations file instead of
+      -R, --record              Write this operation to the migrations.py file in
+                                the current directory or a subdirectory instead of
                                 running it
+      --record-to FILE          Write this operation to this migrations file instead
+                                of running it
       --migration-name TEXT     Name for the recorded migration function
       --append                  With --record, add to the last migration instead of
                                 creating a new one
@@ -1023,8 +1029,11 @@ See :ref:`cli_create_index`.
       --if-not-exists, --ignore  Ignore if index already exists
       --analyze                  Run ANALYZE after creating the index
       --load-extension TEXT      Path to SQLite extension, with optional :entrypoint
-      --record FILE              Write this operation to a migrations file instead
-                                 of running it
+      -R, --record               Write this operation to the migrations.py file in
+                                 the current directory or a subdirectory instead of
+                                 running it
+      --record-to FILE           Write this operation to this migrations file
+                                 instead of running it
       --migration-name TEXT      Name for the recorded migration function
       --append                   With --record, add to the last migration instead of
                                  creating a new one
@@ -1337,8 +1346,11 @@ See :ref:`cli_add_column`.
       --not-null-default TEXT  Add NOT NULL DEFAULT 'TEXT' constraint
       --ignore                 If column already exists, do nothing
       --load-extension TEXT    Path to SQLite extension, with optional :entrypoint
-      --record FILE            Write this operation to a migrations file instead of
+      -R, --record             Write this operation to the migrations.py file in the
+                               current directory or a subdirectory instead of
                                running it
+      --record-to FILE         Write this operation to this migrations file instead
+                               of running it
       --migration-name TEXT    Name for the recorded migration function
       --append                 With --record, add to the last migration instead of
                                creating a new one
@@ -1560,7 +1572,10 @@ See :ref:`cli_drop_table`.
     Options:
       --ignore               If table does not exist, do nothing
       --load-extension TEXT  Path to SQLite extension, with optional :entrypoint
-      --record FILE          Write this operation to a migrations file instead of
+      -R, --record           Write this operation to the migrations.py file in the
+                             current directory or a subdirectory instead of running
+                             it
+      --record-to FILE       Write this operation to this migrations file instead of
                              running it
       --migration-name TEXT  Name for the recorded migration function
       --append               With --record, add to the last migration instead of

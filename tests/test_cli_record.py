@@ -177,8 +177,8 @@ def _record_args(args, db_path, record_path):
     args = [str(db_path) if a == "{db}" else a for a in args]
     if "--" in args:
         i = args.index("--")
-        return args[:i] + ["--record", str(record_path)] + args[i:]
-    return args + ["--record", str(record_path)]
+        return args[:i] + ["--record-to", str(record_path)] + args[i:]
+    return args + ["--record-to", str(record_path)]
 
 
 @pytest.mark.parametrize(
@@ -230,7 +230,7 @@ def test_record_output_and_file(runner, tmp_path):
             "text",
             "--pk",
             "id",
-            "--record",
+            "--record-to",
             str(migrations_py),
         ],
     )
@@ -257,7 +257,7 @@ def test_record_output_and_file(runner, tmp_path):
             "creatures",
             "weight",
             "float",
-            "--record",
+            "--record-to",
             str(migrations_py),
         ],
     )
@@ -302,7 +302,7 @@ def test_record_failed_validation_leaves_file_untouched(runner, fixture_db, tmp_
             "missing_table",
             "weight",
             "float",
-            "--record",
+            "--record-to",
             str(migrations_py),
         ],
     )
@@ -321,7 +321,14 @@ def test_record_validation_runs_pending_migrations_first(runner, fixture_db, tmp
     )
     result = runner.invoke(
         cli.cli,
-        ["add-column", str(fixture_db), "dogs", "name", "--record", str(migrations_py)],
+        [
+            "add-column",
+            str(fixture_db),
+            "dogs",
+            "name",
+            "--record-to",
+            str(migrations_py),
+        ],
     )
     assert result.exit_code == 0, result.output
     assert "(2 pending migrations applied and rolled back)" in result.output
@@ -337,7 +344,7 @@ def test_record_no_validate_does_not_open_database(runner, tmp_path):
             str(tmp_path / "missing" / "dir" / "data.db"),
             "creatures",
             "weight",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--no-validate",
         ],
@@ -354,7 +361,7 @@ def test_record_skips_non_transactional(runner, fixture_db, tmp_path):
     )
     result = runner.invoke(
         cli.cli,
-        ["drop-table", str(fixture_db), "authors", "--record", str(migrations_py)],
+        ["drop-table", str(fixture_db), "authors", "--record-to", str(migrations_py)],
     )
     assert result.exit_code == 0, result.output
     assert "Skipped (non-transactional): compact" in result.output
@@ -363,16 +370,96 @@ def test_record_skips_non_transactional(runner, fixture_db, tmp_path):
 @pytest.mark.parametrize(
     "extra,error",
     [
-        (["--migration-name", "x"], "--migration-name can only be used with --record"),
-        (["--append"], "--append can only be used with --record"),
-        (["--migration-set", "x"], "--migration-set can only be used with --record"),
-        (["--no-validate"], "--no-validate can only be used with --record"),
+        (
+            ["--migration-name", "x"],
+            "--migration-name can only be used with --record or --record-to",
+        ),
+        (["--append"], "--append can only be used with --record or --record-to"),
+        (
+            ["--migration-set", "x"],
+            "--migration-set can only be used with --record or --record-to",
+        ),
+        (
+            ["--no-validate"],
+            "--no-validate can only be used with --record or --record-to",
+        ),
     ],
 )
 def test_record_options_require_record(runner, fixture_db, extra, error):
     result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors"] + extra)
     assert result.exit_code == 2
     assert error in result.output
+
+
+@pytest.mark.parametrize("option", ["--record", "-R"])
+def test_record_finds_migrations_file_in_subdirectory(
+    runner, fixture_db, tmp_path, monkeypatch, option
+):
+    subdir = tmp_path / "app"
+    subdir.mkdir()
+    migrations_py = _migrations_file(subdir)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", option])
+    assert result.exit_code == 0, result.output
+    expected = os.path.join("app", "migrations.py")
+    assert f"Recorded migration drop_table_authors in {expected}" in result.output
+    assert "def drop_table_authors(db):" in migrations_py.read_text()
+    assert "authors" in Database(fixture_db).table_names()
+
+
+def test_record_creates_migrations_file_if_none_found(
+    runner, fixture_db, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", "-R"])
+    assert result.exit_code == 0, result.output
+    migrations_py = tmp_path / "migrations.py"
+    assert f"Created migrations.py with migration set '{tmp_path.name}'" in (
+        result.output
+    )
+    assert "def drop_table_authors(db):" in migrations_py.read_text()
+
+
+def test_record_errors_if_more_than_one_migrations_file(
+    runner, fixture_db, tmp_path, monkeypatch
+):
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        _migrations_file(tmp_path / name)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", "-R"])
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: Found more than one migrations.py file - use --record-to to choose "
+        "one:\n  {}\n  {}\n".format(
+            os.path.join("one", "migrations.py"), os.path.join("two", "migrations.py")
+        )
+    )
+    for name in ("one", "two"):
+        assert "drop_table" not in (tmp_path / name / "migrations.py").read_text()
+    assert "authors" in Database(fixture_db).table_names()
+
+
+def test_record_to_overrides_discovery(runner, fixture_db, tmp_path, monkeypatch):
+    # Two discoverable files would be an error for -R, but --record-to picks one
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        _migrations_file(tmp_path / name)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(
+        cli.cli,
+        [
+            "drop-table",
+            str(fixture_db),
+            "authors",
+            "-R",
+            "--record-to",
+            os.path.join("two", "migrations.py"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "drop_table" not in (tmp_path / "one" / "migrations.py").read_text()
+    assert "drop_table_authors" in (tmp_path / "two" / "migrations.py").read_text()
 
 
 def test_record_rejects_load_extension(runner, fixture_db, tmp_path):
@@ -384,7 +471,7 @@ def test_record_rejects_load_extension(runner, fixture_db, tmp_path):
             "authors",
             "--load-extension",
             "spatialite",
-            "--record",
+            "--record-to",
             str(tmp_path / "migrations.py"),
         ],
     )
@@ -402,7 +489,7 @@ def test_record_rejects_transform_sql(runner, fixture_db, tmp_path):
             "--drop",
             "age",
             "--sql",
-            "--record",
+            "--record-to",
             str(tmp_path / "migrations.py"),
         ],
     )
@@ -435,7 +522,7 @@ def test_record_append(runner, fixture_db, tmp_path):
                 "creatures",
                 column,
                 "float",
-                "--record",
+                "--record-to",
                 str(migrations_py),
                 "--append",
                 "--migration-name",
@@ -456,7 +543,7 @@ def test_record_append(runner, fixture_db, tmp_path):
             "drop-table",
             str(fixture_db),
             "authors",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--append",
             "--migration-name",
@@ -483,7 +570,7 @@ def test_record_append_to_applied_migration_warns(runner, fixture_db, tmp_path):
             str(fixture_db),
             "creatures",
             "weight",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--append",
         ],
@@ -501,7 +588,7 @@ def test_record_append_to_applied_migration_warns(runner, fixture_db, tmp_path):
             str(fixture_db),
             "missing",
             "weight",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--append",
         ],
@@ -527,7 +614,7 @@ def test_record_name_already_applied_is_error(runner, fixture_db, tmp_path):
             "drop-table",
             str(fixture_db),
             "authors",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--migration-name",
             "drop_table_authors",
@@ -547,7 +634,7 @@ def test_record_explicit_name_already_registered(runner, fixture_db, tmp_path):
             "drop-table",
             str(fixture_db),
             "authors",
-            "--record",
+            "--record-to",
             str(migrations_py),
             "--migration-name",
             "setup",
@@ -567,7 +654,7 @@ def test_record_default_name_deduplicated(runner, fixture_db, tmp_path):
                 str(fixture_db),
                 "creatures",
                 "--if-not-exists",
-                "--record",
+                "--record-to",
                 str(migrations_py),
                 "--",
                 "-name",
@@ -586,7 +673,7 @@ def test_record_migration_set(runner, fixture_db, tmp_path):
         "from sqlite_utils import Migrations\n\n"
         'a = Migrations("a")\nb = Migrations("b")\n'
     )
-    args = ["drop-table", str(fixture_db), "authors", "--record", str(migrations_py)]
+    args = ["drop-table", str(fixture_db), "authors", "--record-to", str(migrations_py)]
     result = runner.invoke(cli.cli, args)
     assert result.exit_code == 1
     assert "contains more than one migration set (a, b)" in result.output
@@ -874,7 +961,7 @@ def test_record_file_mode(runner, fixture_db, tmp_path):
                 "drop-table",
                 str(fixture_db),
                 "authors",
-                "--record",
+                "--record-to",
                 str(migrations_py),
                 "--migration-set",
                 "x",

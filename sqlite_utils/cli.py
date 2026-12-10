@@ -371,23 +371,44 @@ def _validate_recorded(
     return lines
 
 
+def _find_migrations_py(option: str) -> str:
+    """
+    Find the migrations.py file to write to, the same way the migrate command
+    does: in the current directory or any subdirectory. Defaults to creating
+    migrations.py in the current directory if there isn't one. ``option`` is
+    suggested in the error if more than one file is found.
+    """
+    found = _find_migration_files([])
+    if not found:
+        return "migrations.py"
+    relative = [os.path.relpath(path) for path in found]
+    if len(relative) > 1:
+        raise click.ClickException(
+            "Found more than one migrations.py file - use {} to choose "
+            "one:\n{}".format(option, "\n".join(f"  {path}" for path in relative))
+        )
+    return relative[0]
+
+
 def record_options(fn):
     """
     Add --record and related options to a command. The command receives a
-    ``recorder`` argument, which is ``None`` unless --record was used.
+    ``recorder`` argument, which is ``None`` unless --record or --record-to
+    was used.
     """
 
     @functools.wraps(fn)
     def wrapped(
         *args,
-        record_path,
+        record,
+        record_to,
         migration_name,
         append_,
         migration_set,
         no_validate,
         **kwargs,
     ):
-        if record_path is None:
+        if not record and record_to is None:
             used = [
                 option
                 for option, value in (
@@ -400,12 +421,19 @@ def record_options(fn):
             ]
             if used:
                 raise click.UsageError(
-                    "{} can only be used with --record".format(", ".join(used))
+                    "{} can only be used with --record or --record-to".format(
+                        ", ".join(used)
+                    )
                 )
             recorder = None
         else:
             if kwargs.get("load_extension"):
                 raise click.UsageError("--load-extension cannot be used with --record")
+            record_path = (
+                record_to
+                if record_to is not None
+                else _find_migrations_py("--record-to")
+            )
             recorder = Recorder(
                 record_path, migration_name, append_, migration_set, no_validate
             )
@@ -414,10 +442,20 @@ def record_options(fn):
     for decorator in reversed(
         (
             click.option(
-                "record_path",
+                "record",
+                "-R",
                 "--record",
+                is_flag=True,
+                help=(
+                    "Write this operation to the migrations.py file in the current "
+                    "directory or a subdirectory instead of running it"
+                ),
+            ),
+            click.option(
+                "record_to",
+                "--record-to",
                 type=click.Path(dir_okay=False, allow_dash=False),
-                help="Write this operation to a migrations file instead of running it",
+                help="Write this operation to this migrations file instead of running it",
             ),
             click.option(
                 "--migration-name", help="Name for the recorded migration function"

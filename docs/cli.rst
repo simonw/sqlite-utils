@@ -1168,12 +1168,13 @@ See :ref:`migrations_bootstrap` for details.
 Recording commands as migrations
 ================================
 
-The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands accept a ``--record migrations.py`` option. Instead of changing the database, the command writes the equivalent Python code to that file as a new migration:
+The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands accept a ``--record`` option, or ``-R`` for short. Instead of changing the database, the command writes the equivalent Python code as a new migration:
 
 .. code-block:: bash
 
-    sqlite-utils add-column creatures.db creatures weight float \
-      --record migrations.py
+    sqlite-utils add-column creatures.db creatures weight float -R
+
+The migration is added to the ``migrations.py`` file in the current directory or one of its subdirectories, found the same way as for :ref:`sqlite-utils migrate <cli_migrate>`. ``migrations.py`` is created in the current directory if there isn't one, and finding more than one is an error. Use ``--record-to path/to/migrations.py`` to write to a specific file instead.
 
 The migration is checked against the database first by applying it in a transaction that is then rolled back. See :ref:`migrations_record` for details, including the ``--append``, ``--migration-name``, ``--migration-set`` and ``--no-validate`` options.
 
