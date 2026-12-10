@@ -302,8 +302,6 @@ Before the file is written, the new migration is validated against the database 
 
 A migration whose name has already been recorded as applied in the database would never run there, so recording a new migration with that name is an error.
 
-If you use ``--`` to pass a column name that starts with a hyphen, such as ``create-index ... -- -age`` for a descending index, put ``--record`` before the ``--``.
-
 ``--load-extension`` and ``transform --sql`` cannot be combined with ``--record`` or ``--record-to``.
 
 .. _migrations_record_append:
