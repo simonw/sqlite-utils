@@ -1289,7 +1289,7 @@ def insert_upsert_implementation(
             if flatten:
                 docs = (_flatten(doc) for doc in docs)
 
-        if stop_after:
+        if stop_after is not None:
             docs = itertools.islice(docs, stop_after)
 
         if convert:

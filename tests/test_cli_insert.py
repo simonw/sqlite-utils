@@ -293,6 +293,19 @@ def test_insert_stop_after(tmpdir, input, args):
     )
 
 
+def test_insert_stop_after_zero(tmpdir):
+    # An explicit --stop-after 0 stops after zero records, like the rows command
+    # respects an explicit zero limit (#965). https://github.com/simonw/sqlite-utils/issues/1020
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "rows", "-", "--stop-after", "0"],
+        input=json.dumps([{"name": "One"}, {"name": "Two"}]),
+    )
+    assert result.exit_code == 0
+    assert Database(db_path).table_names() == []
+
+
 @pytest.mark.parametrize(
     "options",
     (
