@@ -1120,6 +1120,8 @@ If you omit the migration path it will search the current directory and subdirec
 
     sqlite-utils migrate creatures.db
 
+Subdirectories whose names start with a ``.``, ``node_modules`` directories and Python virtual environments (any directory containing a ``pyvenv.cfg`` file) are skipped. See :ref:`migrations_running` for details.
+
 Use ``--list`` to list applied and pending migrations without running them:
 
 .. code-block:: bash

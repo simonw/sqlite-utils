@@ -1084,7 +1084,8 @@ See :ref:`cli_migrate`.
           sqlite-utils migrate database.db
 
       This will find the migrations.py file in the current directory or
-      subdirectories and apply any pending migrations.
+      subdirectories and apply any pending migrations. Directories starting with a
+      ".", node_modules and virtual environments are skipped.
 
       Or pass paths to one or more migrations.py files directly:
 

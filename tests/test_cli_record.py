@@ -1010,3 +1010,16 @@ def test_record_file_mode(runner, fixture_db, tmp_path):
         os.umask(umask)
     assert result.exit_code == 0, result.output
     assert migrations_py.stat().st_mode & 0o777 == 0o644
+
+
+def test_record_ignores_migrations_py_in_virtualenv(
+    runner, fixture_db, tmp_path, monkeypatch
+):
+    migrations_py = _migrations_file(tmp_path)
+    venv_package = tmp_path / ".venv" / "lib" / "pkg"
+    venv_package.mkdir(parents=True)
+    (venv_package / "migrations.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", "-R"])
+    assert result.exit_code == 0, result.output
+    assert "def drop_table_authors(db):" in migrations_py.read_text()

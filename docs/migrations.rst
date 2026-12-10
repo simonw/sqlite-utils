@@ -91,6 +91,8 @@ A migration registered with ``transactional=False`` runs without a wrapping tran
 
 Avoid calling ``db.commit()`` or otherwise managing transactions manually inside a transactional migration - register the migration with ``transactional=False`` if it needs to control its own transactions. Using ``with db.atomic():`` blocks inside a migration is fine: they nest as savepoints within the migration's transaction, so the migration as a whole still commits or rolls back as a single unit. See :ref:`python_api_transactions`.
 
+.. _migrations_running:
+
 Applying migrations using the CLI
 =================================
 
@@ -113,6 +115,14 @@ You can also pass a directory. Every ``migrations.py`` file in that directory tr
 .. code-block:: bash
 
     sqlite-utils migrate creatures.db path/to/project/
+
+Some subdirectories are skipped when searching, so that ``migrations.py`` files belonging to installed packages are not picked up:
+
+- directories with names starting with a ``.``, such as ``.venv`` and ``.git``
+- ``node_modules`` directories
+- Python virtual environments with other names, detected by their ``pyvenv.cfg`` file
+
+A directory you pass explicitly is always searched, even if its name would otherwise be skipped.
 
 Running the command repeatedly is safe. Migrations that already have a matching ``migration_set`` and ``name`` row in ``_sqlite_migrations`` will be skipped.
 

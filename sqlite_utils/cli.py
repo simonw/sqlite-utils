@@ -3851,6 +3851,29 @@ def create_spatial_index(db_path, table, column_name, load_extension):
     db.table(table).create_spatial_index(column_name)
 
 
+def _skip_directory_when_searching(parent: str, name: str) -> bool:
+    "Directories that never hold a project's own migrations.py"
+    return (
+        name.startswith(".")
+        or name == "node_modules"
+        # A Python virtual environment, whatever it is called
+        or os.path.exists(os.path.join(parent, name, "pyvenv.cfg"))
+    )
+
+
+def _search_for_migrations_py(root: pathlib.Path) -> list[pathlib.Path]:
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not _skip_directory_when_searching(dirpath, name)
+        ]
+        if "migrations.py" in filenames:
+            found.append(pathlib.Path(dirpath) / "migrations.py")
+    return found
+
+
 def _find_migration_files(migrations):
     if not migrations:
         migrations = [pathlib.Path.cwd()]
@@ -3858,7 +3881,9 @@ def _find_migration_files(migrations):
     for path_str in migrations:
         path = pathlib.Path(path_str)
         if path.is_dir():
-            files.update(path.rglob("migrations.py"))
+            # The directory itself is searched even if its name would be
+            # skipped, since it was asked for explicitly
+            files.update(_search_for_migrations_py(path))
         else:
             files.add(path)
     return sorted(files)
@@ -3944,7 +3969,9 @@ def migrate(db_path, migrations, stop_before, list_, dry_run_, verbose):
         sqlite-utils migrate database.db
 
     This will find the migrations.py file in the current directory
-    or subdirectories and apply any pending migrations.
+    or subdirectories and apply any pending migrations. Directories
+    starting with a ".", node_modules and virtual environments are
+    skipped.
 
     Or pass paths to one or more migrations.py files directly:
 
