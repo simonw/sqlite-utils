@@ -351,9 +351,8 @@ def run_in_dry_run(
 
     def denied_error() -> MigrationDryRunError:
         return MigrationDryRunError(
-            f"Migration '{label}' tried to {state.denied[denied_before]}. "
-            "Migrations that manage their own transactions must be "
-            "registered with transactional=False."
+            f"Migration '{label}' tried to {state.denied[denied_before]} - "
+            "register it with transactional=False"
         )
 
     def escaped_error() -> MigrationDryRunError:

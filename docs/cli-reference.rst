@@ -514,11 +514,10 @@ See :ref:`cli_transform_table`.
       --sql                           Output SQL without executing it
       --load-extension TEXT           Path to SQLite extension, with optional
                                       :entrypoint
-      -R, --record                    Write this operation to the migrations.py file
-                                      in the current directory or a subdirectory
-                                      instead of running it
-      --record-to FILE                Write this operation to this migrations file
-                                      instead of running it
+      -R, --record                    Record as a migration in migrations.py instead
+                                      of running
+      --record-to FILE                Record as a migration in this file instead of
+                                      running
       --migration-name TEXT           Name for the recorded migration function
       --append                        With --record, add to the last migration
                                       instead of creating a new one
@@ -988,11 +987,10 @@ See :ref:`cli_create_table`.
       --transform               If table already exists, try to transform the schema
       --load-extension TEXT     Path to SQLite extension, with optional :entrypoint
       --strict                  Apply STRICT mode to created table
-      -R, --record              Write this operation to the migrations.py file in
-                                the current directory or a subdirectory instead of
-                                running it
-      --record-to FILE          Write this operation to this migrations file instead
-                                of running it
+      -R, --record              Record as a migration in migrations.py instead of
+                                running
+      --record-to FILE          Record as a migration in this file instead of
+                                running
       --migration-name TEXT     Name for the recorded migration function
       --append                  With --record, add to the last migration instead of
                                 creating a new one
@@ -1029,11 +1027,10 @@ See :ref:`cli_create_index`.
       --if-not-exists, --ignore  Ignore if index already exists
       --analyze                  Run ANALYZE after creating the index
       --load-extension TEXT      Path to SQLite extension, with optional :entrypoint
-      -R, --record               Write this operation to the migrations.py file in
-                                 the current directory or a subdirectory instead of
-                                 running it
-      --record-to FILE           Write this operation to this migrations file
-                                 instead of running it
+      -R, --record               Record as a migration in migrations.py instead of
+                                 running
+      --record-to FILE           Record as a migration in this file instead of
+                                 running
       --migration-name TEXT      Name for the recorded migration function
       --append                   With --record, add to the last migration instead of
                                  creating a new one
@@ -1138,9 +1135,7 @@ See :ref:`cli_create_migration`.
           sqlite-utils create-migration initial --from-schema data.db
 
     Options:
-      -f, --file FILE       Migrations file to add the migration to - created if
-                            missing. Defaults to the migrations.py file in the
-                            current directory or a subdirectory
+      -f, --file FILE       Migrations file to use, created if missing
       --migration-set TEXT  Migration set to add the migration to
       --no-transactional    Register the migration with transactional=False
       --from-schema FILE    Create a migration that recreates the schema of this
@@ -1352,11 +1347,9 @@ See :ref:`cli_add_column`.
       --not-null-default TEXT  Add NOT NULL DEFAULT 'TEXT' constraint
       --ignore                 If column already exists, do nothing
       --load-extension TEXT    Path to SQLite extension, with optional :entrypoint
-      -R, --record             Write this operation to the migrations.py file in the
-                               current directory or a subdirectory instead of
-                               running it
-      --record-to FILE         Write this operation to this migrations file instead
-                               of running it
+      -R, --record             Record as a migration in migrations.py instead of
+                               running
+      --record-to FILE         Record as a migration in this file instead of running
       --migration-name TEXT    Name for the recorded migration function
       --append                 With --record, add to the last migration instead of
                                creating a new one
@@ -1578,11 +1571,9 @@ See :ref:`cli_drop_table`.
     Options:
       --ignore               If table does not exist, do nothing
       --load-extension TEXT  Path to SQLite extension, with optional :entrypoint
-      -R, --record           Write this operation to the migrations.py file in the
-                             current directory or a subdirectory instead of running
-                             it
-      --record-to FILE       Write this operation to this migrations file instead of
-                             running it
+      -R, --record           Record as a migration in migrations.py instead of
+                             running
+      --record-to FILE       Record as a migration in this file instead of running
       --migration-name TEXT  Name for the recorded migration function
       --append               With --record, add to the last migration instead of
                              creating a new one

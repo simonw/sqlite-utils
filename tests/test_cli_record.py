@@ -203,7 +203,7 @@ def test_record_is_equivalent_to_running(runner, fixture_db, tmp_path, args):
         cli.cli, _record_args(args, recorded, migrations_py), catch_exceptions=False
     )
     assert result.exit_code == 0, result.output
-    assert "Recorded migration" in result.output
+    assert "@migrations(" in result.output
     # Recording never modifies the database
     assert recorded.read_bytes() == before
 
@@ -236,15 +236,13 @@ def test_record_output_and_file(runner, tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert result.output == (
-        f"Created {migrations_py} with migration set 'project', named after its "
-        "directory - use --migration-set to choose a different name\n"
-        f"Recorded migration create_table_creatures in {migrations_py}\n"
-        f"Validated against an in-memory database, since {db_path} does not exist, "
-        "(1 pending migration applied and rolled back)\n"
+        f'Created migration set "project" in {migrations_py}\n'
         "\n"
         "    @migrations()\n"
         "    def create_table_creatures(db):\n"
         '        db.table("creatures").create({"id": "INTEGER", "name": "TEXT"}, pk="id")\n'
+        "\n"
+        f"{db_path} not found - validated against an empty database\n"
     )
     # Validation against a missing database does not create it
     assert not db_path.exists()
@@ -262,7 +260,9 @@ def test_record_output_and_file(runner, tmp_path):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert "(2 pending migrations applied and rolled back)" in result.output
+    assert (
+        f"{db_path} not found - validated against an empty database\n" in result.output
+    )
     assert migrations_py.read_text() == textwrap.dedent("""\
         from sqlite_utils import Migrations
 
@@ -307,10 +307,27 @@ def test_record_failed_validation_leaves_file_untouched(runner, fixture_db, tmp_
         ],
     )
     assert result.exit_code == 1
-    assert "Validation against" in result.output
-    assert "Migration 'add_column_missing_table_weight' failed" in result.output
+    assert (
+        f"Error: Validation against {fixture_db} failed, {migrations_py} was not "
+        "changed\nMigration 'add_column_missing_table_weight' failed"
+    ) in result.output
     assert migrations_py.read_text() == original
     assert fixture_db.read_bytes() == before
+
+
+def test_record_failed_validation_missing_database(runner, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    db_path = tmp_path / "missing.db"
+    result = runner.invoke(
+        cli.cli,
+        ["drop-table", str(db_path), "authors", "--record-to", str(migrations_py)],
+    )
+    assert result.exit_code == 1
+    assert (
+        f"Error: {db_path} not found - validation against an empty database "
+        f"failed, {migrations_py} was not changed\n"
+    ) in result.output
+    assert not db_path.exists()
 
 
 def test_record_validation_runs_pending_migrations_first(runner, fixture_db, tmp_path):
@@ -330,8 +347,9 @@ def test_record_validation_runs_pending_migrations_first(runner, fixture_db, tmp
             str(migrations_py),
         ],
     )
+    # Succeeds only because create_dogs ran first in the dry run
     assert result.exit_code == 0, result.output
-    assert "(2 pending migrations applied and rolled back)" in result.output
+    assert f"Validated against {fixture_db}\n" in result.output
     assert "dogs" not in Database(fixture_db).table_names()
 
 
@@ -401,8 +419,6 @@ def test_record_finds_migrations_file_in_subdirectory(
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", option])
     assert result.exit_code == 0, result.output
-    expected = os.path.join("app", "migrations.py")
-    assert f"Recorded migration drop_table_authors in {expected}" in result.output
     assert "def drop_table_authors(db):" in migrations_py.read_text()
     assert "authors" in Database(fixture_db).table_names()
 
@@ -414,7 +430,7 @@ def test_record_creates_migrations_file_if_none_found(
     result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", "-R"])
     assert result.exit_code == 0, result.output
     migrations_py = tmp_path / "migrations.py"
-    assert f"Created migrations.py with migration set '{tmp_path.name}'" in (
+    assert f'Created migration set "{tmp_path.name}" in migrations.py' in (
         result.output
     )
     assert "def drop_table_authors(db):" in migrations_py.read_text()
@@ -530,7 +546,6 @@ def test_record_append(runner, fixture_db, tmp_path):
             ],
         )
         assert result.exit_code == 0, result.output
-        assert f"Appended to migration setup in {migrations_py}" in result.output
     assert migrations_py.read_text().endswith(
         "@migrations()\ndef setup(db):\n"
         '    db.table("creatures").add_column("weight", "float")\n'
@@ -578,11 +593,11 @@ def test_record_append_to_applied_migration_warns(runner, fixture_db, tmp_path):
     )
     assert result.exit_code == 0, result.output
     # Report is dimmed on a terminal, with the warning in yellow
-    assert "\x1b[2mAppended to migration setup in" in result.output
     assert "\x1b[2m    @migrations()" in result.output
+    assert f"\x1b[2mValidated against {fixture_db}" in result.output
     assert (
-        f"\x1b[33mWarning: Migration 'setup' is already applied to {fixture_db}. "
-        "The new step was validated, but this database will not receive it."
+        f"\x1b[33mWarning: migration 'setup' is already applied to {fixture_db}, "
+        "so this step won't run there"
     ) in result.output
     # The new step is still validated
     result = runner.invoke(
@@ -625,7 +640,10 @@ def test_record_name_already_applied_is_error(runner, fixture_db, tmp_path):
         ],
     )
     assert result.exit_code == 1
-    assert "has already been applied" in result.output
+    assert result.output == (
+        f"Error: Migration 'drop_table_authors' is already applied to {fixture_db} "
+        "- use --migration-name to pick another name\n"
+    )
 
 
 def test_record_explicit_name_already_registered(runner, fixture_db, tmp_path):
@@ -696,8 +714,7 @@ def test_create_migration_scaffold(runner, tmp_path, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert result.output == (
-        "Created migrations.py with migration set 'creatures'\n"
-        "Created migration add_weight in migrations.py\n"
+        'Created migration set "creatures" in migrations.py\n'
         "\n"
         "    @migrations()\n"
         "    def add_weight(db):\n"
@@ -735,8 +752,6 @@ def test_create_migration_finds_migrations_file_in_subdirectory(
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(cli.cli, ["create-migration", "add_weight"])
     assert result.exit_code == 0, result.output
-    expected = os.path.join("app", "migrations.py")
-    assert f"Created migration add_weight in {expected}" in result.output
     assert "def add_weight(db):" in migrations_py.read_text()
     assert not (tmp_path / "migrations.py").exists()
 
@@ -797,10 +812,10 @@ def test_create_migration_from_schema(runner, fixture_db, tmp_path):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert (
-        f"Validated against {fixture_db} (no changes) and an empty database "
-        "(schema recreated exactly)"
-    ) in result.output
+    # The code comes first, then the validation result
+    assert result.output.endswith(
+        f"\n\nValidated against {fixture_db} and an empty database\n"
+    )
     assert fixture_db.read_bytes() == before
     content = migrations_py.read_text()
     assert 'CREATE TABLE IF NOT EXISTS "creatures"' in content
@@ -913,9 +928,8 @@ def test_migrate_dry_run_failure(runner, fixture_db, tmp_path):
     )
     assert result.exit_code == 1
     assert result.output == (
-        "Error: Dry run failed: Migration 'commits' tried to COMMIT. Migrations "
-        "that manage their own transactions must be registered with "
-        "transactional=False.\n"
+        "Error: Dry run failed: Migration 'commits' tried to COMMIT - register it "
+        "with transactional=False\n"
     )
 
 

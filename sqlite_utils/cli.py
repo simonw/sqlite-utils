@@ -218,15 +218,7 @@ class Recorder:
                     )
                 if migration_set is None:
                     migration_set = _default_migration_set_name(self.path)
-                    notes.append(
-                        f"Created {self.path} with migration set '{migration_set}', "
-                        "named after its directory - use --migration-set to "
-                        "choose a different name"
-                    )
-                else:
-                    notes.append(
-                        f"Created {self.path} with migration set '{migration_set}'"
-                    )
+                notes.append(f'Created migration set "{migration_set}" in {self.path}')
             if self.append:
                 name = file.append_to_last(
                     statements,
@@ -257,30 +249,35 @@ class Recorder:
             )
         file.write()
         _echo_migration_report(
-            notes
-            + [
-                "{} migration {} in {}".format(
-                    "Appended to" if self.append else "Recorded", name, self.path
-                )
-            ]
-            + validation,
-            file.migration_source(cast(str, file.last_function)),
+            notes, file.migration_source(cast(str, file.last_function)), validation
         )
 
 
-def _echo_migration_report(lines: list[str], source: str) -> None:
+def _echo_migration_report(
+    notes: list[str], source: str, validation: list[str]
+) -> None:
     """
-    Report a migration written by --record or create-migration on stderr.
+    Report a migration written by --record or create-migration on stderr:
+    notes, then the migration's code, then the validation results.
     Dimmed, like reasoning text in llm, so it reads as commentary - click
     strips the styling when stderr is not a terminal.
     """
-    for line in lines:
+
+    def echo(line: str) -> None:
         if line.startswith("Warning:"):
             click.secho(line, fg="yellow", err=True)
         else:
             click.secho(line, dim=True, err=True)
-    click.echo(err=True)
+
+    for line in notes:
+        echo(line)
+    if notes:
+        click.echo(err=True)
     click.secho(textwrap.indent(source.rstrip(), "    "), dim=True, err=True)
+    if validation:
+        click.echo(err=True)
+    for line in validation:
+        echo(line)
 
 
 def _default_migration_set_name(path: str) -> str:
@@ -328,18 +325,20 @@ def _validate_recorded(
     for migration_set in migration_sets:
         if not isinstance(migration_set, sqlite_utils.Migrations):
             raise click.ClickException(
-                "Migration set '{}' uses the older sqlite-migrate class, which "
-                "cannot be validated - use --no-validate".format(migration_set.name)
+                "Migration set '{}' uses the older sqlite-migrate class - use "
+                "--no-validate".format(migration_set.name)
             )
     target = namespace[cast(str, file.last_set_variable)]
 
     if pathlib.Path(db_path).exists():
         db = sqlite_utils.Database(db_path)
-        against = db_path
+        validated = f"Validated against {db_path}"
+        failed = f"Validation against {db_path} failed"
     else:
         # Validation is read-only - don't create the database file
         db = sqlite_utils.Database(memory=True)
-        against = f"an in-memory database, since {db_path} does not exist,"
+        validated = f"{db_path} not found - validated against an empty database"
+        failed = f"{db_path} not found - validation against an empty database failed"
     _register_db_for_cleanup(db)
 
     lines = []
@@ -347,37 +346,27 @@ def _validate_recorded(
     if name in {m.name for m in target.applied(db)}:
         if not appended:
             raise click.ClickException(
-                f"A migration called '{name}' in set '{target.name}' has already "
-                f"been applied to {db_path}, so it would never run there - use "
-                "--migration-name to choose a different name"
+                f"Migration '{name}' is already applied to {db_path} - use "
+                "--migration-name to pick another name"
             )
         extra_step = _compile_step(statements, imports)
         lines.append(
-            f"Warning: Migration '{name}' is already applied to {db_path}. The new "
-            "step was validated, but this database will not receive it."
+            f"Warning: migration '{name}' is already applied to {db_path}, so this "
+            "step won't run there"
         )
 
-    applied_count = 0
     skipped = []
     try:
         with dry_run(db) as state:
             for migration_set in migration_sets:
-                applied, skipped_in_set = migration_set._apply_dry_run(db, state)
-                applied_count += len(applied)
+                _, skipped_in_set = migration_set._apply_dry_run(db, state)
                 skipped.extend(skipped_in_set)
             if extra_step is not None:
                 step = extra_step
                 run_in_dry_run(db, state, name, lambda: step(db))
     except (MigrationDryRunError, TransactionError) as ex:
-        raise click.ClickException(
-            f"Validation against {db_path} failed, {file.path} was not changed\n{ex}"
-        )
-    lines.insert(
-        0,
-        "Validated against {} ({} pending migration{} applied and rolled back)".format(
-            against, applied_count, "" if applied_count == 1 else "s"
-        ),
-    )
+        raise click.ClickException(f"{failed}, {file.path} was not changed\n{ex}")
+    lines.insert(0, validated)
     for skipped_name in skipped:
         lines.append(f"Skipped (non-transactional): {skipped_name}")
     return lines
@@ -458,16 +447,13 @@ def record_options(fn):
                 "-R",
                 "--record",
                 is_flag=True,
-                help=(
-                    "Write this operation to the migrations.py file in the current "
-                    "directory or a subdirectory instead of running it"
-                ),
+                help="Record as a migration in migrations.py instead of running",
             ),
             click.option(
                 "record_to",
                 "--record-to",
                 type=click.Path(dir_okay=False, allow_dash=False),
-                help="Write this operation to this migrations file instead of running it",
+                help="Record as a migration in this file instead of running",
             ),
             click.option(
                 "--migration-name", help="Name for the recorded migration function"
@@ -4153,10 +4139,7 @@ def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
     "--file",
     "file_",
     type=click.Path(dir_okay=False, allow_dash=False),
-    help=(
-        "Migrations file to add the migration to - created if missing. Defaults "
-        "to the migrations.py file in the current directory or a subdirectory"
-    ),
+    help="Migrations file to use, created if missing",
 )
 @click.option("--migration-set", help="Migration set to add the migration to")
 @click.option(
@@ -4215,12 +4198,7 @@ def create_migration(
     if file.is_new:
         if migration_set is None:
             migration_set = _default_migration_set_name(file_)
-            notes.append(
-                f"Created {file_} with migration set '{migration_set}', named "
-                "after its directory - use --migration-set to choose a different name"
-            )
-        else:
-            notes.append(f"Created {file_} with migration set '{migration_set}'")
+        notes.append(f'Created migration set "{migration_set}" in {file_}')
     try:
         name = file.add_migration(
             name,
@@ -4239,8 +4217,7 @@ def create_migration(
 
     file.write()
     _echo_migration_report(
-        notes + [f"Created migration {name} in {file_}"] + validation,
-        file.migration_source(cast(str, file.last_function)),
+        notes, file.migration_source(cast(str, file.last_function)), validation
     )
 
 
@@ -4267,18 +4244,14 @@ def _validate_schema_migration(source_db, db_path, name, statements):
             step(empty_db)
     except Exception as ex:
         raise click.ClickException(
-            "The generated migration failed against an empty database: "
-            f"{ex} - if {db_path} needs an extension such as SpatiaLite, {hint}"
+            f"Generated migration failed against an empty database: {ex} - {hint}"
         )
     if _schema_snapshot(empty_db) != before:
         raise click.ClickException(
             f"The generated migration did not recreate the schema of {db_path} "
             f"exactly - {hint}"
         )
-    return [
-        f"Validated against {db_path} (no changes) and an empty database "
-        "(schema recreated exactly)"
-    ]
+    return [f"Validated against {db_path} and an empty database"]
 
 
 @cli.command(name="plugins")

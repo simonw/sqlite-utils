@@ -218,8 +218,7 @@ def test_apply_dry_run_commit_error(db):
     with pytest.raises(MigrationDryRunError) as ex:
         migrations.apply(db, dry_run=True)
     assert str(ex.value) == (
-        "Migration 'commits' tried to COMMIT. Migrations that manage their own "
-        "transactions must be registered with transactional=False."
+        "Migration 'commits' tried to COMMIT - register it with transactional=False"
     )
     assert "dogs" not in db.table_names()
 
