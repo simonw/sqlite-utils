@@ -574,11 +574,15 @@ def test_record_append_to_applied_migration_warns(runner, fixture_db, tmp_path):
             str(migrations_py),
             "--append",
         ],
+        color=True,
     )
     assert result.exit_code == 0, result.output
+    # Report is dimmed on a terminal, with the warning in yellow
+    assert "\x1b[2mAppended to migration setup in" in result.output
+    assert "\x1b[2m    @migrations()" in result.output
     assert (
-        f"Warning: Migration 'setup' is already applied to {fixture_db}. The new "
-        "step was validated, but this database will not receive it."
+        f"\x1b[33mWarning: Migration 'setup' is already applied to {fixture_db}. "
+        "The new step was validated, but this database will not receive it."
     ) in result.output
     # The new step is still validated
     result = runner.invoke(

@@ -256,19 +256,31 @@ class Recorder:
                 imports=imports,
             )
         file.write()
-        for note in notes:
-            click.echo(note, err=True)
-        click.echo(
-            "{} migration {} in {}".format(
-                "Appended to" if self.append else "Recorded", name, self.path
-            ),
-            err=True,
+        _echo_migration_report(
+            notes
+            + [
+                "{} migration {} in {}".format(
+                    "Appended to" if self.append else "Recorded", name, self.path
+                )
+            ]
+            + validation,
+            file.migration_source(cast(str, file.last_function)),
         )
-        for line in validation:
-            click.echo(line, err=True)
-        click.echo(err=True)
-        source = file.migration_source(cast(str, file.last_function))
-        click.echo(textwrap.indent(source.rstrip(), "    "), err=True)
+
+
+def _echo_migration_report(lines: list[str], source: str) -> None:
+    """
+    Report a migration written by --record or create-migration on stderr.
+    Dimmed, like reasoning text in llm, so it reads as commentary - click
+    strips the styling when stderr is not a terminal.
+    """
+    for line in lines:
+        if line.startswith("Warning:"):
+            click.secho(line, fg="yellow", err=True)
+        else:
+            click.secho(line, dim=True, err=True)
+    click.echo(err=True)
+    click.secho(textwrap.indent(source.rstrip(), "    "), dim=True, err=True)
 
 
 def _default_migration_set_name(path: str) -> str:
@@ -4226,14 +4238,10 @@ def create_migration(
         )
 
     file.write()
-    for note in notes:
-        click.echo(note, err=True)
-    click.echo(f"Created migration {name} in {file_}", err=True)
-    for line in validation:
-        click.echo(line, err=True)
-    click.echo(err=True)
-    source = file.migration_source(cast(str, file.last_function))
-    click.echo(textwrap.indent(source.rstrip(), "    "), err=True)
+    _echo_migration_report(
+        notes + [f"Created migration {name} in {file_}"] + validation,
+        file.migration_source(cast(str, file.last_function)),
+    )
 
 
 def _validate_schema_migration(source_db, db_path, name, statements):
