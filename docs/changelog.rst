@@ -17,6 +17,15 @@ Migrations can now be created and checked from the command line. (`#1028 <https:
 - New :class:`~sqlite_utils.migrations.MigrationsFile` class for adding migrations to a ``migrations.py`` file from Python, and :func:`~sqlite_utils.migrations.schema_migration_source` function for generating a migration from an existing database. See :ref:`migrations_file`.
 - ``sqlite-utils migrate`` no longer finds ``migrations.py`` files in directories whose names start with a ``.``, in ``node_modules`` directories or in Python virtual environments, so files belonging to installed packages are not picked up. See :ref:`migrations_running`.
 
+Fixes:
+
+- ``table.upsert()`` and ``table.upsert_all()`` now use ``INSERT ... ON CONFLICT DO UPDATE`` on SQLite 3.24 to 3.34. Previously ``db.supports_on_conflict`` was ``False`` on those versions, so upserts fell back to ``INSERT OR IGNORE`` and silently skipped new rows that violated a ``NOT NULL`` constraint instead of raising an error. (:issue:`976`)
+- ``table.insert_all()`` and ``table.upsert_all()`` with rows provided as lists now work with ``hash_id=`` and ``hash_id_columns=``. Previously no hash was calculated and each value was stored one column to the left. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`997`, `#998 <https://github.com/simonw/sqlite-utils/pull/998>`__)
+- ``sqlite-utils insert`` now rejects JSON input that is a single value such as ``""`` or ``null``, rather than an object or an array. Previously ``--truncate`` with that input deleted all existing rows. Thanks, `xudukongju <https://github.com/xudukongju>`__. (:issue:`978`, `#979 <https://github.com/simonw/sqlite-utils/pull/979>`__)
+- NumPy booleans such as ``np.bool_(True)`` are now stored as SQLite integers. Previously they were stored as ``BLOB`` values, or raised a ``KeyError`` when used to create a new column. Thanks, `HendyGH <https://github.com/HendyGH>`__. (:issue:`974`, `#1004 <https://github.com/simonw/sqlite-utils/pull/1004>`__)
+- ``sqlite-utils insert-files --text`` now reads files as UTF-8 by default, as documented. Previously it used the system's locale encoding. Thanks, `zhengyu chen <https://github.com/Mint0424>`__. (:issue:`952`, `#953 <https://github.com/simonw/sqlite-utils/pull/953>`__)
+- ``sqlite-utils insert --stop-after 0`` and ``sqlite-utils upsert --stop-after 0`` now insert no rows. Previously they inserted every row. Thanks, `Chen Yufeiyang <https://github.com/feiiiiii5>`__. (:issue:`1020`, `#1021 <https://github.com/simonw/sqlite-utils/pull/1021>`__)
+
 Other changes:
 
 - Dropped support for Python 3.10, which reached end of life in October 2026. Python 3.15 is now listed as supported.
