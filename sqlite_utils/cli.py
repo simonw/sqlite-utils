@@ -282,7 +282,9 @@ def _echo_migration_report(
         echo(line)
     if notes:
         click.echo(err=True)
-    click.secho(textwrap.indent(source.rstrip(), "    "), dim=True, err=True)
+    # The file keeps its own line endings, but output always uses \n
+    source = source.rstrip().replace("\r\n", "\n").replace("\r", "\n")
+    click.secho(textwrap.indent(source, "    "), dim=True, err=True)
     if validation:
         click.echo(err=True)
     for line in validation:

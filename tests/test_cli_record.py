@@ -438,6 +438,27 @@ def test_record_does_not_name_migrations_file_in_current_directory(
     assert result.output.startswith("    @migrations()\n")
 
 
+def test_record_output_uses_newlines_for_crlf_file(runner, fixture_db, tmp_path):
+    # Files written with write_text() on Windows use \r\n
+    migrations_py = tmp_path / "migrations.py"
+    migrations_py.write_bytes(
+        b'from sqlite_utils import Migrations\r\n\r\nmigrations = Migrations("t")\r\n'
+    )
+    result = runner.invoke(
+        cli.cli,
+        ["drop-table", str(fixture_db), "authors", "--record-to", str(migrations_py)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "\r" not in result.output
+    assert result.output.startswith(
+        '    @migrations()\n    def drop_table_authors(db):\n        db.table("authors")'
+    )
+    # The file itself keeps its line endings
+    assert migrations_py.read_bytes().endswith(
+        b'@migrations()\r\ndef drop_table_authors(db):\r\n    db.table("authors").drop()\r\n'
+    )
+
+
 def test_record_creates_migrations_file_if_none_found(
     runner, fixture_db, tmp_path, monkeypatch
 ):
