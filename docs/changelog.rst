@@ -4,10 +4,10 @@
  Changelog
 ===========
 
-.. _v_unreleased:
+.. _v4_3:
 
-Unreleased
-----------
+4.3 (2026-12-10)
+----------------
 
 Migrations can now be created and checked from the command line. (`#1028 <https://github.com/simonw/sqlite-utils/pull/1028>`__)
 
