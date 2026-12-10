@@ -304,7 +304,7 @@ def rows_from_file(
         from sqlite_utils.utils import rows_from_file
         import io
 
-        rows, format = rows_from_file(io.StringIO("id,name\\n1,Cleo")))
+        rows, format = rows_from_file(io.BytesIO(b"id,name\\n1,Cleo"))
         print(list(rows), format)
         # Outputs [{'id': '1', 'name': 'Cleo'}] Format.CSV
 
