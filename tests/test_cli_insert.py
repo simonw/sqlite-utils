@@ -391,6 +391,49 @@ def test_insert_truncate_empty(tmp_path, input, options):
         assert reopened.table("items").indexes == indexes
 
 
+@pytest.mark.parametrize(
+    "payload,options",
+    (
+        ('""', []),
+        ('""', ["--flatten"]),
+        ('"not a row"', []),
+        ("null", []),
+        ("false", []),
+        ("42", []),
+    ),
+)
+def test_insert_truncate_rejects_scalar_json(db_path, payload, options):
+    with Database(db_path) as db:
+        table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+        table.create_index(["name"])
+        schema, indexes = table.schema, table.indexes
+    args = ["insert", db_path, "items", "-", "--truncate"] + options
+    runner = CliRunner()
+    result = runner.invoke(cli.cli, args, input=payload)
+    assert result.exit_code == 1, result.output
+    assert result.output == "Error: JSON input must be an object or an array\n"
+    with Database(db_path) as db:
+        table = db.table("items")
+        assert list(table.rows) == [{"id": 1, "name": "old"}]
+        assert (table.schema, table.indexes) == (schema, indexes)
+
+    result = runner.invoke(cli.cli, args, input='[{"id": 2, "name": "fresh"}]')
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"id": 2, "name": "fresh"}]
+
+
+def test_insert_array_of_scalars_with_convert(db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "items", "-", "--convert", '{"value": row}'],
+        input="[1, 2]",
+    )
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"value": 1}, {"value": 2}]
+
+
 def test_insert_alter(db_path, tmpdir):
     result = CliRunner().invoke(
         cli.cli,
