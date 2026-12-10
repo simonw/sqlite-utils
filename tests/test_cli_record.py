@@ -419,8 +419,21 @@ def test_record_finds_migrations_file_in_subdirectory(
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", option])
     assert result.exit_code == 0, result.output
+    # The file is not in the current directory, so say where it is
+    expected = os.path.join("app", "migrations.py")
+    assert result.output.startswith(f"Added to {expected}\n\n    @migrations()\n")
     assert "def drop_table_authors(db):" in migrations_py.read_text()
     assert "authors" in Database(fixture_db).table_names()
+
+
+def test_record_does_not_name_migrations_file_in_current_directory(
+    runner, fixture_db, tmp_path, monkeypatch
+):
+    _migrations_file(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors", "-R"])
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("    @migrations()\n")
 
 
 def test_record_creates_migrations_file_if_none_found(
@@ -474,6 +487,8 @@ def test_record_to_overrides_discovery(runner, fixture_db, tmp_path, monkeypatch
         ],
     )
     assert result.exit_code == 0, result.output
+    # The file was named explicitly, so the output doesn't repeat it
+    assert "Added to" not in result.output
     assert "drop_table" not in (tmp_path / "one" / "migrations.py").read_text()
     assert "drop_table_authors" in (tmp_path / "two" / "migrations.py").read_text()
 
@@ -752,6 +767,13 @@ def test_create_migration_finds_migrations_file_in_subdirectory(
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(cli.cli, ["create-migration", "add_weight"])
     assert result.exit_code == 0, result.output
+    assert result.output == (
+        f"Added to {os.path.join('app', 'migrations.py')}\n"
+        "\n"
+        "    @migrations()\n"
+        "    def add_weight(db):\n"
+        "        pass\n"
+    )
     assert "def add_weight(db):" in migrations_py.read_text()
     assert not (tmp_path / "migrations.py").exists()
 
@@ -777,6 +799,7 @@ def test_create_migration_errors_if_more_than_one_migrations_file(
         ["create-migration", "add_weight", "-f", os.path.join("two", "migrations.py")],
     )
     assert result.exit_code == 0, result.output
+    assert "Added to" not in result.output
     assert "add_weight" not in (tmp_path / "one" / "migrations.py").read_text()
     assert "def add_weight(db):" in (tmp_path / "two" / "migrations.py").read_text()
 

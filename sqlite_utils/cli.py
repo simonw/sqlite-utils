@@ -197,6 +197,8 @@ class Recorder:
     append: bool
     migration_set: str | None
     no_validate: bool
+    # True if path was found by searching, rather than given with --record-to
+    found: bool = False
 
     def record(
         self,
@@ -219,6 +221,8 @@ class Recorder:
                 if migration_set is None:
                     migration_set = _default_migration_set_name(self.path)
                 notes.append(f'Created migration set "{migration_set}" in {self.path}')
+            elif self.found:
+                notes.extend(_found_file_note(self.path))
             if self.append:
                 name = file.append_to_last(
                     statements,
@@ -278,6 +282,13 @@ def _echo_migration_report(
         click.echo(err=True)
     for line in validation:
         echo(line)
+
+
+def _found_file_note(path: str) -> list[str]:
+    "Say which file was used, if it was found somewhere other than ./migrations.py"
+    if os.path.normpath(path) == "migrations.py":
+        return []
+    return [f"Added to {path}"]
 
 
 def _default_migration_set_name(path: str) -> str:
@@ -430,13 +441,15 @@ def record_options(fn):
         else:
             if kwargs.get("load_extension"):
                 raise click.UsageError("--load-extension cannot be used with --record")
-            record_path = (
-                record_to
-                if record_to is not None
-                else _find_migrations_py("--record-to")
-            )
+            found = record_to is None
+            record_path = _find_migrations_py("--record-to") if found else record_to
             recorder = Recorder(
-                record_path, migration_name, append_, migration_set, no_validate
+                record_path,
+                migration_name,
+                append_,
+                migration_set,
+                no_validate,
+                found=found,
             )
         return fn(*args, recorder=recorder, **kwargs)
 
@@ -4191,7 +4204,8 @@ def create_migration(
             raise click.ClickException(f"{from_schema} has no schema to recreate")
         statements = [body]
 
-    if file_ is None:
+    found = file_ is None
+    if found:
         file_ = _find_migrations_py("-f/--file")
     file = MigrationsFile(file_)
     notes = []
@@ -4199,6 +4213,8 @@ def create_migration(
         if migration_set is None:
             migration_set = _default_migration_set_name(file_)
         notes.append(f'Created migration set "{migration_set}" in {file_}')
+    elif found:
+        notes.extend(_found_file_note(file_))
     try:
         name = file.add_migration(
             name,
