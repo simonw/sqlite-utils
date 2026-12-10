@@ -29,8 +29,18 @@ jobs:
       if: matrix.numpy == 1
       run: pip install numpy
     - name: Install SpatiaLite
-      if: matrix.os == 'ubuntu-latest'
-      run: sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite
+      # Only on the oldest and newest Python, since apt-get on some runners
+      # intermittently skips the Ubuntu archive - retry when that happens
+      if: >-
+        matrix.os == 'ubuntu-latest'
+        && (matrix.python-version == '3.10' || matrix.python-version == '3.15')
+      run: |
+        for attempt in 1 2 3; do
+          sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite && exit 0
+          echo "Attempt $attempt to install SpatiaLite failed"
+          sleep 10
+        done
+        exit 1
     - name: Build extension for --load-extension test
       if: matrix.os == 'ubuntu-latest'
       run: |-
