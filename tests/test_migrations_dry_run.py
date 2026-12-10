@@ -62,6 +62,19 @@ def _conn_executescript(db):
     db.conn.executescript("select 1")
 
 
+# Transaction control done by the sqlite3 module rather than with SQL
+_DRIVER_TRANSACTION_CONTROL = {
+    _conn_commit,
+    _conn_rollback,
+    _with_conn,
+    _conn_executescript,
+}
+
+
+def _driver_autocommit(db):
+    return getattr(db.conn, "autocommit", None) is True
+
+
 @pytest.mark.parametrize(
     "attempt",
     [
@@ -79,10 +92,17 @@ def test_dry_run_blocks_transaction_control(db, attempt):
     before = _state(db)
     with dry_run(db) as state:
         db.table("creatures").insert({"id": 3, "name": "Azi"})
-        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+        if attempt in _DRIVER_TRANSACTION_CONTROL and _driver_autocommit(db):
+            # Python 3.12+ autocommit=True connections (pytest
+            # --sqlite-autocommit) make these no-ops, so no COMMIT or ROLLBACK
+            # reaches SQLite and there is nothing to block
             attempt(db)
+            assert not state.denied
+        else:
+            with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+                attempt(db)
+            assert state.denied
         assert db.conn.in_transaction
-        assert state.denied
     assert not db.conn.in_transaction
     assert _state(db) == before
 
@@ -213,7 +233,8 @@ def test_apply_dry_run_commit_error(db):
     @migrations()
     def commits(db):
         db.table("dogs").insert({"id": 1})
-        db.conn.commit()
+        # Not db.conn.commit(), which is a no-op on autocommit=True connections
+        db.execute("COMMIT")
 
     with pytest.raises(MigrationDryRunError) as ex:
         migrations.apply(db, dry_run=True)

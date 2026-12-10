@@ -1,3 +1,4 @@
+import sys
 import textwrap
 
 import pytest
@@ -353,6 +354,7 @@ def test_write_refuses_invalid_source(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="No Unix file modes on Windows")
 def test_write_preserves_permissions(tmp_path):
     path = _write(tmp_path, EXISTING)
     path.chmod(0o640)

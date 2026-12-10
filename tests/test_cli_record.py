@@ -1,6 +1,7 @@
 import os
 import pathlib
 import shutil
+import sys
 import textwrap
 
 import pytest
@@ -187,6 +188,10 @@ def _record_args(args, db_path, record_path):
     "args", EQUIVALENCE_CASES, ids=[" ".join(a[:1] + a[2:]) for a in EQUIVALENCE_CASES]
 )
 def test_record_is_equivalent_to_running(runner, fixture_db, tmp_path, args):
+    # create-table --strict is ignored on older SQLite, but transform raises
+    if args[0] == "transform" and "--strict" in args:
+        if not Database(memory=True).supports_strict:
+            pytest.skip("SQLite version does not support strict tables")
     direct = tmp_path / "direct.db"
     recorded = tmp_path / "recorded.db"
     shutil.copy(fixture_db, direct)
@@ -1002,7 +1007,7 @@ def test_migrate_dry_run_missing_database(runner, tmp_path):
 
 def test_migrate_dry_run_failure(runner, fixture_db, tmp_path):
     migrations_py = _migrations_file(
-        tmp_path, "\n\n@migrations()\ndef commits(db):\n    db.conn.commit()\n"
+        tmp_path, '\n\n@migrations()\ndef commits(db):\n    db.execute("COMMIT")\n'
     )
     result = runner.invoke(
         cli.cli, ["migrate", str(fixture_db), str(migrations_py), "--dry-run"]
@@ -1089,6 +1094,7 @@ def test_call_render_drops_defaults_and_wraps():
     assert desc.required_imports() == {"from sqlite_utils.db import DescIndex"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="No Unix file modes on Windows")
 def test_record_file_mode(runner, fixture_db, tmp_path):
     migrations_py = tmp_path / "migrations.py"
     umask = os.umask(0o022)
