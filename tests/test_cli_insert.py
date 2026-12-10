@@ -293,6 +293,27 @@ def test_insert_stop_after(tmpdir, input, args):
     )
 
 
+@pytest.mark.parametrize("command", ["insert", "upsert"])
+def test_insert_stop_after_zero(tmpdir, command):
+    # An explicit --stop-after 0 means "insert nothing", not "no limit"
+    # (omitting the flag already means unlimited).
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [command, db_path, "rows", "-", "--stop-after", "0", "--pk", "id"],
+        input=json.dumps(
+            [
+                {"id": 1, "name": "One"},
+                {"id": 2, "name": "Two"},
+                {"id": 3, "name": "Three"},
+            ]
+        ),
+    )
+    assert result.exit_code == 0
+    db = Database(db_path)
+    assert not db["rows"].exists() or db["rows"].count == 0
+
+
 @pytest.mark.parametrize(
     "options",
     (
