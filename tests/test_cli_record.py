@@ -122,6 +122,8 @@ EQUIVALENCE_CASES = [
         "alive",
     ],
     ["add-column", "{db}", "creatures", "name", "text", "--ignore"],
+    # Column names are case-insensitive
+    ["add-column", "{db}", "creatures", "Name", "text", "--ignore"],
     ["add-column", "{db}", "creatures", "nickname", "text", "--ignore"],
     ["transform", "{db}", "creatures", "--drop", "species", "--drop", "age"],
     [
@@ -469,28 +471,48 @@ def test_record_errors_if_more_than_one_migrations_file(
     assert "authors" in Database(fixture_db).table_names()
 
 
-def test_record_to_overrides_discovery(runner, fixture_db, tmp_path, monkeypatch):
+def test_record_to_skips_discovery(runner, fixture_db, tmp_path, monkeypatch):
     # Two discoverable files would be an error for -R, but --record-to picks one
     for name in ("one", "two"):
         (tmp_path / name).mkdir()
         _migrations_file(tmp_path / name)
     monkeypatch.chdir(tmp_path)
-    result = runner.invoke(
-        cli.cli,
-        [
-            "drop-table",
-            str(fixture_db),
-            "authors",
-            "-R",
-            "--record-to",
-            os.path.join("two", "migrations.py"),
-        ],
-    )
+    args = ["drop-table", str(fixture_db), "authors"]
+    target = os.path.join("two", "migrations.py")
+    result = runner.invoke(cli.cli, args + ["--record-to", target])
     assert result.exit_code == 0, result.output
     # The file was named explicitly, so the output doesn't repeat it
     assert "Added to" not in result.output
     assert "drop_table" not in (tmp_path / "one" / "migrations.py").read_text()
     assert "drop_table_authors" in (tmp_path / "two" / "migrations.py").read_text()
+    # --record and --record-to are alternatives
+    result = runner.invoke(cli.cli, args + ["-R", "--record-to", target])
+    assert result.exit_code == 2
+    assert "--record and --record-to cannot be used together" in result.output
+
+
+def test_record_to_missing_directory(runner, fixture_db, tmp_path):
+    migrations_py = tmp_path / "missing" / "migrations.py"
+    result = runner.invoke(
+        cli.cli,
+        ["drop-table", str(fixture_db), "authors", "--record-to", str(migrations_py)],
+    )
+    assert result.exit_code == 1
+    assert result.output == f"Error: Directory {migrations_py.parent} does not exist\n"
+
+
+def test_record_empty_migration_name(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    original = migrations_py.read_text()
+    args = ["drop-table", str(fixture_db), "authors", "--migration-name", ""]
+    result = runner.invoke(cli.cli, args + ["--record-to", str(migrations_py)])
+    assert result.exit_code == 2
+    assert "--migration-name cannot be empty" in result.output
+    assert migrations_py.read_text() == original
+    # Still counts as used without --record
+    result = runner.invoke(cli.cli, args)
+    assert result.exit_code == 2
+    assert "--migration-name can only be used with --record" in result.output
 
 
 def test_record_rejects_load_extension(runner, fixture_db, tmp_path):
@@ -802,6 +824,21 @@ def test_create_migration_errors_if_more_than_one_migrations_file(
     assert "Added to" not in result.output
     assert "add_weight" not in (tmp_path / "one" / "migrations.py").read_text()
     assert "def add_weight(db):" in (tmp_path / "two" / "migrations.py").read_text()
+
+
+def test_create_migration_missing_directory(runner, tmp_path):
+    migrations_py = tmp_path / "missing" / "migrations.py"
+    result = runner.invoke(cli.cli, ["create-migration", "x", "-f", str(migrations_py)])
+    assert result.exit_code == 1
+    assert result.output == f"Error: Directory {migrations_py.parent} does not exist\n"
+
+
+def test_create_migration_empty_name(runner, tmp_path):
+    migrations_py = tmp_path / "migrations.py"
+    result = runner.invoke(cli.cli, ["create-migration", "", "-f", str(migrations_py)])
+    assert result.exit_code == 1
+    assert result.output == "Error: Migration name cannot be empty\n"
+    assert not migrations_py.exists()
 
 
 def test_create_migration_no_validate_requires_from_schema(runner, tmp_path):

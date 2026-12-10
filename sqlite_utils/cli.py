@@ -209,6 +209,7 @@ class Recorder:
         imports: Iterable[str] = (),
         transactional: bool = True,
     ) -> None:
+        _ensure_directory_exists(self.path)
         file = MigrationsFile(self.path)
         migration_set = self.migration_set
         notes = []
@@ -232,7 +233,11 @@ class Recorder:
                 )
             else:
                 name = file.add_migration(
-                    self.migration_name or default_name,
+                    (
+                        default_name
+                        if self.migration_name is None
+                        else self.migration_name
+                    ),
                     statements,
                     migration_set=migration_set,
                     transactional=transactional,
@@ -282,6 +287,13 @@ def _echo_migration_report(
         click.echo(err=True)
     for line in validation:
         echo(line)
+
+
+def _ensure_directory_exists(path: str) -> None:
+    "Migrations files are created if missing, but not their directories"
+    directory = pathlib.Path(path).parent
+    if not directory.is_dir():
+        raise click.ClickException(f"Directory {directory} does not exist")
 
 
 def _found_file_note(path: str) -> list[str]:
@@ -429,7 +441,8 @@ def record_options(fn):
                     ("--migration-set", migration_set),
                     ("--no-validate", no_validate),
                 )
-                if value
+                # Not "if value", so --migration-name "" counts as used
+                if value is not None and value is not False
             ]
             if used:
                 raise click.UsageError(
@@ -439,6 +452,12 @@ def record_options(fn):
                 )
             recorder = None
         else:
+            if record and record_to is not None:
+                raise click.UsageError(
+                    "--record and --record-to cannot be used together"
+                )
+            if migration_name == "":
+                raise click.UsageError("--migration-name cannot be empty")
             if kwargs.get("load_extension"):
                 raise click.UsageError("--load-extension cannot be used with --record")
             found = record_to is None
@@ -886,9 +905,12 @@ def add_column(
         statement = call.render()
         if ignore:
             # The CLI implements --ignore by catching OperationalError,
-            # which has no API equivalent - record a guard instead
-            statement = "if {} not in db.table({}).columns_dict:\n{}".format(
-                render_value(col_name),
+            # which has no API equivalent - record a guard instead. SQLite
+            # column names are case-insensitive, so the guard is too.
+            statement = (
+                "if {} not in {{c.lower() for c in db.table({}).columns_dict}}:" "\n{}"
+            ).format(
+                render_value(col_name.lower()),
                 render_value(table),
                 textwrap.indent(call.render(width=80), "    "),
             )
@@ -4207,6 +4229,7 @@ def create_migration(
     found = file_ is None
     if found:
         file_ = _find_migrations_py("-f/--file")
+    _ensure_directory_exists(file_)
     file = MigrationsFile(file_)
     notes = []
     if file.is_new:

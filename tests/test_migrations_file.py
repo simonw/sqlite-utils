@@ -2,7 +2,7 @@ import textwrap
 
 import pytest
 
-from sqlite_utils.migrations import MigrationsFile
+from sqlite_utils.migrations import MigrationsFile, indent_block
 
 EXISTING = '''"""Migrations for the creatures database"""
 # A comment at the top
@@ -191,6 +191,28 @@ def test_explicit_duplicate_name_is_error(tmp_path):
     )
 
 
+def test_empty_name_is_error(tmp_path):
+    path = _write(tmp_path, EXISTING)
+    file = MigrationsFile(path)
+    with pytest.raises(ValueError, match="Migration name cannot be empty"):
+        file.add_migration("", [])
+    assert file.source() == EXISTING
+
+
+def test_annotated_migrations_assignment(tmp_path):
+    file = MigrationsFile(
+        _write(
+            tmp_path,
+            "from sqlite_utils import Migrations\n\n"
+            'migrations: Migrations = Migrations("app")\n',
+        )
+    )
+    assert file.sets == ["app"]
+    file.add_migration("one", [])
+    assert file.source().endswith("@migrations()\ndef one(db):\n    pass\n")
+    assert file.migrations() == ["one"]
+
+
 def test_explicit_name_clashing_with_helper(tmp_path):
     file = MigrationsFile(_write(tmp_path, EXISTING))
     assert file.add_migration("helper", []) == "helper"
@@ -297,6 +319,28 @@ def test_multiline_strings_not_indented(tmp_path):
     assert file.source().endswith(
         '    db.execute("""\nCREATE TABLE t (\n  id INTEGER\n);\n""")\n'
     )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # f-strings are tokenized differently on Python 3.12+
+        'db.execute(f"""\nselect {1}\nfrom t\n""")',
+        "db.execute(f\"\"\"\nselect {f'''\n{1}\n'''}\n\"\"\")",
+        'x = f"{1}"\ndb.execute(f"""\nselect\n""")',
+    ],
+)
+def test_indent_block_multiline_fstrings(statement):
+    indented = indent_block(statement)
+    # Only lines that start a statement are indented
+    starts = [line for line in indented if line.startswith("    ")]
+    assert starts == [
+        "    " + line for line in statement.split("\n") if line.startswith(("db", "x"))
+    ]
+    # And the indented code means the same thing
+    namespace = {}
+    source = "def f(db):\n" + "\n".join(indented)
+    exec(compile(source, "<test>", "exec"), namespace)
 
 
 def test_write_refuses_invalid_source(tmp_path):

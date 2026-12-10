@@ -575,6 +575,18 @@ def _bound_names(node: ast.stmt) -> set[str]:
     return names
 
 
+_STRING_START_TOKENS = {
+    getattr(tokenize, name)
+    for name in ("FSTRING_START", "TSTRING_START")
+    if hasattr(tokenize, name)
+}
+_STRING_END_TOKENS = {
+    getattr(tokenize, name)
+    for name in ("FSTRING_END", "TSTRING_END")
+    if hasattr(tokenize, name)
+}
+
+
 def indent_block(text: str, prefix: str = "    ") -> list[str]:
     """
     Indent each line of a block of Python source, leaving the continuation
@@ -582,12 +594,23 @@ def indent_block(text: str, prefix: str = "    ") -> list[str]:
     """
     lines = text.split("\n")
     inside_strings: set[int] = set()
+    # Rows of f-strings (3.12+) and t-strings (3.14+), which are split into
+    # several tokens rather than a single STRING token
+    start_rows: list[int] = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.STRING and token.start[0] != token.end[0]:
-                # Rows are 1-based, so continuation lines start+1 to end
-                # are 0-based indexes start to end-1
-                inside_strings.update(range(token.start[0], token.end[0]))
+            if token.type == tokenize.STRING:
+                start_row = token.start[0]
+            elif token.type in _STRING_START_TOKENS:
+                start_rows.append(token.start[0])
+                continue
+            elif token.type in _STRING_END_TOKENS and start_rows:
+                start_row = start_rows.pop()
+            else:
+                continue
+            # Rows are 1-based, so continuation lines start+1 to end are
+            # 0-based indexes start to end-1
+            inside_strings.update(range(start_row, token.end[0]))
     except (tokenize.TokenError, SyntaxError):
         pass
     return [
@@ -663,10 +686,15 @@ class MigrationsFile:
                 and _constant_str(node.value) is not None
             ):
                 docstring_end = node.end_lineno
+            target: ast.expr | None = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+            elif isinstance(node, ast.AnnAssign):
+                # migrations: Migrations = Migrations("app")
+                target = node.target
             if (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
+                isinstance(target, ast.Name)
+                and isinstance(node, (ast.Assign, ast.AnnAssign))
                 and isinstance(node.value, ast.Call)
                 and _is_migrations_call(node.value)
             ):
@@ -675,7 +703,7 @@ class MigrationsFile:
                 for kw in call.keywords:
                     if kw.arg == "name":
                         name = _constant_str(kw.value)
-                sets.append(_ParsedSet(node.targets[0].id, name))
+                sets.append(_ParsedSet(target.id, name))
         set_variables = {s.variable for s in sets}
         migrations: list[_ParsedMigration] = []
         for node in tree.body:
@@ -810,8 +838,11 @@ class MigrationsFile:
         :param deduplicate: If the name is already used, add ``_2``, ``_3``
           and so on instead of raising an error
         :return: The name of the new migration
-        :raises ValueError: if the name is already registered in the set
+        :raises ValueError: if the name is empty or already registered in the
+          set
         """
+        if not name:
+            raise ValueError("Migration name cannot be empty")
         self._ensure_set(migration_set)
         self._ensure_imports(imports)
         parsed = self._parse()
