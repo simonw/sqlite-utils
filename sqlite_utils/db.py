@@ -1593,7 +1593,7 @@ class Database:
             for other_column in fk.other_columns:
                 if fk.other_table == name and columns.get(other_column):
                     continue
-                if other_column != "rowid" and not any(
+                if other_column.lower() not in ROWID_ALIASES and not any(
                     c for c in self[fk.other_table].columns if c.name == other_column
                 ):
                     raise AlterError(f"No such column: {fk.other_table}.{other_column}")
@@ -1978,7 +1978,7 @@ class Database:
                 raise AlterError(f"No such other_table: {other_table}")
             for other_column in other_columns:
                 if (
-                    other_column != "rowid"
+                    other_column.lower() not in ROWID_ALIASES
                     and other_column not in self[other_table].columns_dict
                 ):
                     raise AlterError(
@@ -3518,9 +3518,14 @@ class Table(Queryable):
                 raise AlterError(f"table '{fk}' does not exist")
             # if fk_col specified, must be a valid column
             if fk_col is not None:
-                fk_col = resolve_casing(fk_col, self.db[fk].columns_dict)
-                if fk_col not in self.db[fk].columns_dict:
-                    raise AlterError(f"table '{fk}' has no column {fk_col}")
+                if fk_col.lower() in ROWID_ALIASES:
+                    # rowid and its aliases are valid foreign key targets for
+                    # a rowid table, but they are not declared columns
+                    fk_col_type = "INTEGER"
+                else:
+                    fk_col = resolve_casing(fk_col, self.db[fk].columns_dict)
+                    if fk_col not in self.db[fk].columns_dict:
+                        raise AlterError(f"table '{fk}' has no column {fk_col}")
             else:
                 # automatically set fk_col to first primary_key of fk table
                 pks = sorted(
@@ -3663,7 +3668,7 @@ class Table(Queryable):
         for other_col in other_columns:
             if (
                 not [c for c in self.db[other_table].columns if c.name == other_col]
-                and other_col != "rowid"
+                and other_col.lower() not in ROWID_ALIASES
             ):
                 raise AlterError(f"No such column: {other_table}.{other_col}")
         # Check we do not already have an existing foreign key
