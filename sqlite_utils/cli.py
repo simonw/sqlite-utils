@@ -1303,17 +1303,22 @@ def insert_upsert_implementation(
                 docs = (fn(doc["line"]) for doc in docs)
             elif text:
                 # Special case: this is allowed to be an iterable
-                text_value = next(iter(docs))["text"]
-                fn_return = fn(text_value)
-                if isinstance(fn_return, dict):
-                    docs = [fn_return]
+                try:
+                    text_value = next(iter(docs))["text"]
+                except StopIteration:
+                    # Empty stream (e.g. --stop-after 0): nothing to convert.
+                    docs = iter(())
                 else:
-                    try:
-                        docs = iter(fn_return)
-                    except TypeError:
-                        raise click.ClickException(
-                            "--convert must return dict or iterator"
-                        )
+                    fn_return = fn(text_value)
+                    if isinstance(fn_return, dict):
+                        docs = [fn_return]
+                    else:
+                        try:
+                            docs = iter(fn_return)
+                        except TypeError:
+                            raise click.ClickException(
+                                "--convert must return dict or iterator"
+                            )
             else:
                 docs = (fn(doc) or doc for doc in docs)
 

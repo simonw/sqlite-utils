@@ -314,6 +314,30 @@ def test_insert_stop_after_zero(tmpdir, command):
     assert not db["rows"].exists() or db["rows"].count == 0
 
 
+def test_insert_stop_after_zero_text_convert(tmpdir):
+    # --text --convert with --stop-after 0 inserts nothing (the convert
+    # function is not called) instead of crashing on the empty stream.
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert",
+            db_path,
+            "text",
+            "-",
+            "--text",
+            "--convert",
+            '{"text": text.upper()}',
+            "--stop-after",
+            "0",
+        ],
+        input="hello",
+    )
+    assert result.exit_code == 0, result.output
+    db = Database(db_path)
+    assert not db["text"].exists() or db["text"].count == 0
+
+
 @pytest.mark.parametrize(
     "options",
     (
