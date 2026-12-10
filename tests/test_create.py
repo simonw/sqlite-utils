@@ -1822,3 +1822,20 @@ def test_insert_raw_numpy_scalars(fresh_db):
         ("integer", "real"),
         ("integer", "real"),
     ]
+
+
+@pytest.mark.parametrize("create_first", (False, True))
+def test_insert_numpy_booleans(fresh_db, create_first):
+    # https://github.com/simonw/sqlite-utils/issues/974
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("flags")
+    if create_first:
+        table.create({"enabled": bool})
+    table.insert({"enabled": np.bool_(True)})
+    table.insert_all([{"enabled": np.bool_(False)}])
+    assert table.columns_dict == {"enabled": int}
+    # Stored as integers, not as one-byte BLOBs
+    assert fresh_db.execute(
+        "select enabled, typeof(enabled) from flags order by rowid"
+    ).fetchall() == [(1, "integer"), (0, "integer")]
+    assert table.count_where("enabled = 1") == 1
