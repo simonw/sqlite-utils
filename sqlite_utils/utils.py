@@ -663,3 +663,23 @@ def flatten(row: dict[str, Any]) -> dict[str, Any]:
     :param row: A Python dictionary, optionally with nested dictionaries
     """
     return dict(_flatten(row))
+
+
+def _register_db_for_cleanup(db):
+    """Register a database to be closed when the Click context is cleaned up."""
+    ctx = click.get_current_context(silent=True)
+    if ctx is None:
+        return
+    if "_databases_to_close" not in ctx.meta:
+        ctx.meta["_databases_to_close"] = []
+        ctx.call_on_close(lambda: _close_databases(ctx))
+    ctx.meta["_databases_to_close"].append(db)
+
+
+def _close_databases(ctx):
+    """Close all databases registered for cleanup."""
+    for db in ctx.meta.get("_databases_to_close", []):
+        try:
+            db.close()
+        except sqlite3.Error:
+            pass

@@ -5,6 +5,7 @@ from click.testing import CliRunner
 
 import sqlite_utils
 import sqlite_utils.cli
+import sqlite_utils.cli_migrations
 
 TWO_MIGRATIONS = """
 from sqlite_utils import Migrations
@@ -124,7 +125,7 @@ def test_list_same_migration_names_in_different_sets(capsys):
     db = sqlite_utils.Database(memory=True)
     applied.apply(db)
 
-    sqlite_utils.cli._display_migration_list(db, [applied, pending])
+    sqlite_utils.cli_migrations._display_migration_list(db, [applied, pending])
 
     output = capsys.readouterr().out
     assert (
@@ -535,9 +536,9 @@ def test_find_migration_files_skips_ignored_directories(
 ):
     root = project_with_ignored_directories
     expected = [root / "app" / "migrations.py"]
-    assert sqlite_utils.cli._find_migration_files([str(root)]) == expected
+    assert sqlite_utils.cli_migrations._find_migration_files([str(root)]) == expected
     monkeypatch.chdir(root)
-    assert sqlite_utils.cli._find_migration_files([]) == expected
+    assert sqlite_utils.cli_migrations._find_migration_files([]) == expected
 
 
 def test_find_migration_files_explicit_ignored_directory(
@@ -545,9 +546,9 @@ def test_find_migration_files_explicit_ignored_directory(
 ):
     # Naming a skipped directory explicitly searches it
     root = project_with_ignored_directories
-    assert sqlite_utils.cli._find_migration_files([str(root / "node_modules")]) == [
-        root / "node_modules" / "pkg" / "migrations.py"
-    ]
+    assert sqlite_utils.cli_migrations._find_migration_files(
+        [str(root / "node_modules")]
+    ) == [root / "node_modules" / "pkg" / "migrations.py"]
 
 
 def test_migrate_skips_ignored_directories(
