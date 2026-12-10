@@ -1,6 +1,7 @@
 import base64
 import csv as csv_std
 import difflib
+import functools
 import hashlib
 import inspect
 import io
@@ -11,9 +12,11 @@ import pathlib
 import pdb  # noqa: T100
 import sys
 import textwrap
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from runpy import run_module
-from typing import Any
+from typing import Any, cast
 
 import click
 import tabulate
@@ -30,9 +33,21 @@ from sqlite_utils.db import (
     NoTable,
     NoView,
     PrimaryKeyRequired,
+    TransactionError,
     quote_identifier,
 )
+from sqlite_utils.migrations import (
+    MigrationDryRunError,
+    MigrationsFile,
+    _schema_snapshot,
+    dry_run,
+    indent_block,
+    run_in_dry_run,
+    schema_migration_source,
+)
 from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
+from sqlite_utils.recording import Call, render_value
+from sqlite_utils.recording import migration_name as _migration_name
 from sqlite_utils.utils import maximize_csv_field_size_limit
 
 from .utils import (
@@ -168,6 +183,272 @@ def functions_option(fn):
         ),
         multiple=True,
     )(fn)
+
+
+@dataclass
+class Recorder:
+    """
+    Settings from the --record options. Commands call record() instead of
+    running their operation.
+    """
+
+    path: str
+    migration_name: str | None
+    append: bool
+    migration_set: str | None
+    no_validate: bool
+
+    def record(
+        self,
+        db_path: str,
+        statements: list[str],
+        *,
+        default_name: str,
+        imports: Iterable[str] = (),
+        transactional: bool = True,
+    ) -> None:
+        file = MigrationsFile(self.path)
+        migration_set = self.migration_set
+        notes = []
+        try:
+            if file.is_new:
+                if self.append:
+                    raise click.ClickException(
+                        f"{self.path} has no migrations to append to"
+                    )
+                if migration_set is None:
+                    migration_set = _default_migration_set_name(self.path)
+                    notes.append(
+                        f"Created {self.path} with migration set '{migration_set}', "
+                        "named after its directory - use --migration-set to "
+                        "choose a different name"
+                    )
+                else:
+                    notes.append(
+                        f"Created {self.path} with migration set '{migration_set}'"
+                    )
+            if self.append:
+                name = file.append_to_last(
+                    statements,
+                    migration_set=migration_set,
+                    imports=imports,
+                    expected_name=self.migration_name,
+                )
+            else:
+                name = file.add_migration(
+                    self.migration_name or default_name,
+                    statements,
+                    migration_set=migration_set,
+                    transactional=transactional,
+                    imports=imports,
+                    deduplicate=self.migration_name is None,
+                )
+        except ValueError as ex:
+            raise click.ClickException(str(ex))
+        validation = []
+        if not self.no_validate:
+            validation = _validate_recorded(
+                file,
+                db_path,
+                name=name,
+                appended=self.append,
+                statements=statements,
+                imports=imports,
+            )
+        file.write()
+        for note in notes:
+            click.echo(note, err=True)
+        click.echo(
+            "{} migration {} in {}".format(
+                "Appended to" if self.append else "Recorded", name, self.path
+            ),
+            err=True,
+        )
+        for line in validation:
+            click.echo(line, err=True)
+        click.echo(err=True)
+        source = file.migration_source(cast(str, file.last_function))
+        click.echo(textwrap.indent(source.rstrip(), "    "), err=True)
+
+
+def _default_migration_set_name(path: str) -> str:
+    return pathlib.Path(path).resolve().parent.name or "migrations"
+
+
+def _compile_step(statements: list[str], imports: Iterable[str]):
+    source = "\n".join(
+        list(imports)
+        + ["", "def _recorded_step(db):"]
+        + indent_block("\n".join(statements))
+    )
+    namespace: dict[str, Any] = {}
+    exec(compile(source, "<recorded step>", "exec"), namespace)  # noqa: S102
+    return namespace["_recorded_step"]
+
+
+def _validate_recorded(
+    file: MigrationsFile,
+    db_path: str,
+    *,
+    name: str,
+    appended: bool,
+    statements: list[str],
+    imports: Iterable[str],
+) -> list[str]:
+    """
+    Dry run the pending migrations in the new file contents against the
+    database. Returns lines to report, or raises ClickException.
+    """
+    namespace: dict[str, Any] = {
+        "__file__": str(file.path),
+        "__name__": "__sqlite_utils_migration__",
+    }
+    try:
+        exec(compile(file.source(), str(file.path), "exec"), namespace)  # noqa: S102
+    except Exception as ex:
+        raise click.ClickException(f"Could not load {file.path}: {ex}")
+    migration_sets: list[Any] = []
+    for obj in namespace.values():
+        if _compatible_migration_set(obj) and not any(
+            obj is existing for existing in migration_sets
+        ):
+            migration_sets.append(obj)
+    for migration_set in migration_sets:
+        if not isinstance(migration_set, sqlite_utils.Migrations):
+            raise click.ClickException(
+                "Migration set '{}' uses the older sqlite-migrate class, which "
+                "cannot be validated - use --no-validate".format(migration_set.name)
+            )
+    target = namespace[cast(str, file.last_set_variable)]
+
+    if pathlib.Path(db_path).exists():
+        db = sqlite_utils.Database(db_path)
+        against = db_path
+    else:
+        # Validation is read-only - don't create the database file
+        db = sqlite_utils.Database(memory=True)
+        against = f"an in-memory database, since {db_path} does not exist,"
+    _register_db_for_cleanup(db)
+
+    lines = []
+    extra_step = None
+    if name in {m.name for m in target.applied(db)}:
+        if not appended:
+            raise click.ClickException(
+                f"A migration called '{name}' in set '{target.name}' has already "
+                f"been applied to {db_path}, so it would never run there - use "
+                "--migration-name to choose a different name"
+            )
+        extra_step = _compile_step(statements, imports)
+        lines.append(
+            f"Warning: Migration '{name}' is already applied to {db_path}. The new "
+            "step was validated, but this database will not receive it."
+        )
+
+    applied_count = 0
+    skipped = []
+    try:
+        with dry_run(db) as state:
+            for migration_set in migration_sets:
+                applied, skipped_in_set = migration_set._apply_dry_run(db, state)
+                applied_count += len(applied)
+                skipped.extend(skipped_in_set)
+            if extra_step is not None:
+                step = extra_step
+                run_in_dry_run(db, state, name, lambda: step(db))
+    except (MigrationDryRunError, TransactionError) as ex:
+        raise click.ClickException(
+            f"Validation against {db_path} failed, {file.path} was not changed\n{ex}"
+        )
+    lines.insert(
+        0,
+        "Validated against {} ({} pending migration{} applied and rolled back)".format(
+            against, applied_count, "" if applied_count == 1 else "s"
+        ),
+    )
+    for skipped_name in skipped:
+        lines.append(f"Skipped (non-transactional): {skipped_name}")
+    return lines
+
+
+def record_options(fn):
+    """
+    Add --record and related options to a command. The command receives a
+    ``recorder`` argument, which is ``None`` unless --record was used.
+    """
+
+    @functools.wraps(fn)
+    def wrapped(
+        *args,
+        record_path,
+        migration_name,
+        append_,
+        migration_set,
+        no_validate,
+        **kwargs,
+    ):
+        if record_path is None:
+            used = [
+                option
+                for option, value in (
+                    ("--migration-name", migration_name),
+                    ("--append", append_),
+                    ("--migration-set", migration_set),
+                    ("--no-validate", no_validate),
+                )
+                if value
+            ]
+            if used:
+                raise click.UsageError(
+                    "{} can only be used with --record".format(", ".join(used))
+                )
+            recorder = None
+        else:
+            if kwargs.get("load_extension"):
+                raise click.UsageError("--load-extension cannot be used with --record")
+            recorder = Recorder(
+                record_path, migration_name, append_, migration_set, no_validate
+            )
+        return fn(*args, recorder=recorder, **kwargs)
+
+    for decorator in reversed(
+        (
+            click.option(
+                "record_path",
+                "--record",
+                type=click.Path(dir_okay=False, allow_dash=False),
+                help="Write this operation to a migrations file instead of running it",
+            ),
+            click.option(
+                "--migration-name", help="Name for the recorded migration function"
+            ),
+            click.option(
+                "append_",
+                "--append",
+                is_flag=True,
+                help="With --record, add to the last migration instead of creating a new one",
+            ),
+            click.option(
+                "--migration-set", help="With --record, the migration set to use"
+            ),
+            click.option(
+                "--no-validate",
+                is_flag=True,
+                help="With --record, don't dry run the migration against the database",
+            ),
+        )
+    ):
+        wrapped = decorator(wrapped)
+    return wrapped
+
+
+def _ensure_path_exists(path):
+    "The exists=True check for a PATH argument, for commands that support --record"
+    ctx = click.get_current_context()
+    param = next(p for p in ctx.command.params if p.name == "path")
+    click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False).convert(
+        path, param, ctx
+    )
 
 
 @click.group(
@@ -481,7 +762,7 @@ def dump(path, load_extension):
 @cli.command(name="add-column")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -525,6 +806,7 @@ def dump(path, load_extension):
     help="If column already exists, do nothing",
 )
 @load_extension_option
+@record_options
 def add_column(
     path,
     table,
@@ -535,6 +817,7 @@ def add_column(
     not_null_default,
     ignore,
     load_extension,
+    recorder,
 ):
     """Add a column to the specified table
 
@@ -543,13 +826,36 @@ def add_column(
     \b
         sqlite-utils add-column chickens.db chickens weight float
     """
+    call = Call(
+        "db.table",
+        (table,),
+        "add_column",
+        (col_name, col_type) if col_type else (col_name,),
+        {"fk": fk, "fk_col": fk_col, "not_null_default": not_null_default},
+    )
+    if recorder:
+        statement = call.render()
+        if ignore:
+            # The CLI implements --ignore by catching OperationalError,
+            # which has no API equivalent - record a guard instead
+            statement = "if {} not in db.table({}).columns_dict:\n{}".format(
+                render_value(col_name),
+                render_value(table),
+                textwrap.indent(call.render(width=80), "    "),
+            )
+        recorder.record(
+            path,
+            [statement],
+            default_name=_migration_name("add_column", table, col_name),
+            imports=call.required_imports(),
+        )
+        return
+    _ensure_path_exists(path)
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db.table(table).add_column(
-            col_name, col_type, fk=fk, fk_col=fk_col, not_null_default=not_null_default
-        )
+        call.run(db)
     except OperationalError as ex:
         if not ignore:
             raise click.ClickException(str(ex))
@@ -652,7 +958,7 @@ def index_foreign_keys(path, load_extension):
 @cli.command(name="create-index")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -672,8 +978,9 @@ def index_foreign_keys(path, load_extension):
     is_flag=True,
 )
 @load_extension_option
+@record_options
 def create_index(
-    path, table, column, name, unique, if_not_exists, analyze, load_extension
+    path, table, column, name, unique, if_not_exists, analyze, load_extension, recorder
 ):
     """
     Add an index to the specified table for the specified columns
@@ -688,22 +995,39 @@ def create_index(
     \b
         sqlite-utils create-index chickens.db chickens -- -name
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     # Treat -prefix as descending for columns
     columns = []
     for col in column:
         if col.startswith("-"):
             col = DescIndex(col[1:])
         columns.append(col)
-    db.table(table).create_index(
-        columns,
-        index_name=name,
-        unique=unique,
-        if_not_exists=if_not_exists,
-        analyze=analyze,
+    call = Call(
+        "db.table",
+        (table,),
+        "create_index",
+        (columns,),
+        {
+            "index_name": name,
+            "unique": unique,
+            "if_not_exists": if_not_exists,
+            "analyze": analyze,
+        },
     )
+    if recorder:
+        recorder.record(
+            path,
+            [call.render()],
+            default_name=_migration_name(
+                "create_index", table, *(str(c) for c in columns)
+            ),
+            imports=call.required_imports(),
+        )
+        return
+    _ensure_path_exists(path)
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
+    call.run(db)
 
 
 @cli.command(name="drop-index")
@@ -1746,6 +2070,7 @@ def create_database(path, enable_wal, init_spatialite, load_extension):
     is_flag=True,
     help="Apply STRICT mode to created table",
 )
+@record_options
 def create_table(
     path,
     table,
@@ -1759,6 +2084,7 @@ def create_table(
     transform,
     load_extension,
     strict,
+    recorder,
 ):
     """
     Add a table with the specified columns. Columns should be specified using
@@ -1773,9 +2099,6 @@ def create_table(
 
     Valid column types are text, integer, real, float, blob and any.
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     if len(columns) % 2 == 1:
         raise click.ClickException(
             "columns must be an even number of 'name' 'type' pairs"
@@ -1790,22 +2113,36 @@ def create_table(
                 f"column types must be one of {VALID_COLUMN_TYPES}"
             )
         coltypes[name] = ctype.upper()
+    kwargs: dict[str, Any] = {}
+    if pks:
+        kwargs["pk"] = pks[0] if len(pks) == 1 else pks
+    if not_null:
+        kwargs["not_null"] = list(not_null)
+    if default:
+        kwargs["defaults"] = dict(default)
+    if fk:
+        kwargs["foreign_keys"] = list(fk)
+    kwargs.update(ignore=ignore, replace=replace, transform=transform)
+    if strict:
+        kwargs["strict"] = True
+    call = Call("db.table", (table,), "create", (coltypes,), kwargs)
+    if recorder:
+        recorder.record(
+            path,
+            [call.render()],
+            default_name=_migration_name("create_table", table),
+            imports=call.required_imports(),
+        )
+        return
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     # Does table already exist?
     if table in db.table_names() and not ignore and not replace and not transform:
         raise click.ClickException(
             f'Table "{table}" already exists. Use --replace to delete and replace it.'
         )
-    db.table(table).create(
-        coltypes,
-        pk=pks[0] if len(pks) == 1 else pks,
-        not_null=not_null,
-        defaults=dict(default),
-        foreign_keys=fk,
-        ignore=ignore,
-        replace=replace,
-        transform=transform,
-        strict=strict,
-    )
+    call.run(db)
 
 
 @cli.command(name="duplicate")
@@ -1865,7 +2202,8 @@ def rename_table(path, table, new_name, ignore, load_extension):
 @click.argument("table")
 @click.option("--ignore", is_flag=True, help="If table does not exist, do nothing")
 @load_extension_option
-def drop_table(path, table, ignore, load_extension):
+@record_options
+def drop_table(path, table, ignore, load_extension, recorder):
     """Drop the specified table
 
     Example:
@@ -1873,11 +2211,20 @@ def drop_table(path, table, ignore, load_extension):
     \b
         sqlite-utils drop-table chickens.db chickens
     """
+    call = Call("db.table", (table,), "drop", (), {"ignore": ignore})
+    if recorder:
+        recorder.record(
+            path,
+            [call.render()],
+            default_name=_migration_name("drop_table", table),
+            imports=call.required_imports(),
+        )
+        return
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db.table(table).drop(ignore=ignore)
+        call.run(db)
     except NoTable:
         # A view exists with this name
         if not ignore:
@@ -2729,6 +3076,7 @@ def schema(
 )
 @click.option("--sql", is_flag=True, help="Output SQL without executing it")
 @load_extension_option
+@record_options
 def transform(
     path,
     table,
@@ -2747,6 +3095,7 @@ def transform(
     strict,
     sql,
     load_extension,
+    recorder,
 ):
     """Transform a table beyond the capabilities of ALTER TABLE
 
@@ -2757,9 +3106,8 @@ def transform(
             --drop column1 \\
             --rename column2 column_renamed
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
+    if recorder and sql:
+        raise click.UsageError("--sql cannot be used with --record")
     types = {}
     for column, ctype in type:
         if ctype.upper() not in VALID_COLUMN_TYPES:
@@ -2794,34 +3142,43 @@ def transform(
     elif pk_none:
         pk_value = None
 
-    table_obj = db.table(table)
+    # Only pass options that were used, so a recorded call stays readable
+    kwargs: dict[str, Any] = {}
+    for key, value in (
+        ("types", types),
+        ("drop", drop_set),
+        ("rename", rename_dict),
+        ("column_order", column_order_list),
+        ("not_null", not_null_dict),
+        ("defaults", default_dict),
+        ("drop_foreign_keys", list(drop_foreign_keys_value or [])),
+        ("add_foreign_keys", list(add_foreign_keys_value or [])),
+    ):
+        if value:
+            kwargs[key] = value
+    if pk_value is not DEFAULT:
+        kwargs["pk"] = pk_value
+    if strict is not None:
+        kwargs["strict"] = strict
+    call = Call("db.table", (table,), "transform", (), kwargs)
+
+    if recorder:
+        recorder.record(
+            path,
+            [call.render()],
+            default_name=_migration_name("transform", table),
+            imports=call.required_imports(),
+        )
+        return
+
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     if sql:
-        for line in table_obj.transform_sql(
-            types=types,
-            drop=drop_set,
-            rename=rename_dict,
-            column_order=column_order_list,
-            not_null=not_null_dict,
-            pk=pk_value,
-            defaults=default_dict,
-            drop_foreign_keys=drop_foreign_keys_value,
-            add_foreign_keys=add_foreign_keys_value,
-            strict=strict,
-        ):
+        for line in db.table(table).transform_sql(**kwargs):
             click.echo(line)
     else:
-        table_obj.transform(
-            types=types,
-            drop=drop_set,
-            rename=rename_dict,
-            column_order=column_order_list,
-            not_null=not_null_dict,
-            pk=pk_value,
-            defaults=default_dict,
-            drop_foreign_keys=drop_foreign_keys_value,
-            add_foreign_keys=add_foreign_keys_value,
-            strict=strict,
-        )
+        call.run(db)
 
 
 @cli.command()
@@ -3533,8 +3890,14 @@ def _stop_before_for_migration_set(stop_before, migration_set_name):
 @click.option(
     "list_", "--list", is_flag=True, help="List migrations without running them"
 )
+@click.option(
+    "dry_run_",
+    "--dry-run",
+    is_flag=True,
+    help="Apply pending migrations in a transaction that is rolled back",
+)
 @click.option("-v", "--verbose", is_flag=True, help="Show verbose output")
-def migrate(db_path, migrations, stop_before, list_, verbose):
+def migrate(db_path, migrations, stop_before, list_, dry_run_, verbose):
     """
     Apply pending database migrations.
 
@@ -3552,13 +3915,22 @@ def migrate(db_path, migrations, stop_before, list_, verbose):
     Pass --list to see a list of applied and pending migrations
     without applying them.
 
+    Pass --dry-run to apply pending migrations inside a transaction
+    that is then rolled back, to check that they apply cleanly.
+
     Use --stop-before migration_set:name to stop before a
     migration. This option can be used multiple times.
     """
+    if list_ and dry_run_:
+        raise click.UsageError("--list and --dry-run cannot be used together")
     files = _find_migration_files(migrations)
     migration_sets = _load_migration_sets(files)
     if not migration_sets:
         raise click.ClickException("No migrations.py files found")
+
+    if dry_run_:
+        _migrate_dry_run(db_path, migration_sets, stop_before, verbose)
+        return
 
     if list_:
         if pathlib.Path(db_path).exists():
@@ -3583,24 +3955,8 @@ def migrate(db_path, migrations, stop_before, list_, verbose):
     prev_schema = db.schema
     if verbose:
         click.echo(f"Migrating {db_path}")
-        click.echo("\nSchema before:\n")
-        click.echo(textwrap.indent(prev_schema, "  ") or "  (empty)")
-        click.echo()
-    if stop_before:
-        # Every --stop-before value must match at least one known migration
-        known_names = set()
-        for migration_set in migration_sets:
-            names = {m.name for m in migration_set.pending(db)}
-            names.update(m.name for m in migration_set.applied(db))
-            known_names.update(names)
-            known_names.update(f"{migration_set.name}:{name}" for name in names)
-        unknown = [value for value in stop_before if value not in known_names]
-        if unknown:
-            raise click.ClickException(
-                "--stop-before did not match any migrations: {}".format(
-                    ", ".join(unknown)
-                )
-            )
+        _echo_schema_before(prev_schema)
+    _check_stop_before(db, migration_sets, stop_before)
     for migration_set in migration_sets:
         matches = _stop_before_for_migration_set(stop_before, migration_set.name)
         if isinstance(migration_set, sqlite_utils.Migrations):
@@ -3620,17 +3976,229 @@ def migrate(db_path, migrations, stop_before, list_, verbose):
                 )
             migration_set.apply(db, stop_before=distinct[0] if distinct else None)
     if verbose:
-        click.echo("Schema after:\n")
-        post_schema = db.schema
-        if post_schema == prev_schema:
-            click.echo("  (unchanged)")
-        else:
-            click.echo(textwrap.indent(post_schema, "  "))
-            click.echo("\nSchema diff:\n")
-            diff = list(
-                difflib.unified_diff(prev_schema.splitlines(), post_schema.splitlines())
+        _echo_schema_after(prev_schema, db.schema)
+
+
+def _echo_schema_before(prev_schema):
+    click.echo("\nSchema before:\n")
+    click.echo(textwrap.indent(prev_schema, "  ") or "  (empty)")
+    click.echo()
+
+
+def _echo_schema_after(prev_schema, post_schema):
+    click.echo("Schema after:\n")
+    if post_schema == prev_schema:
+        click.echo("  (unchanged)")
+    else:
+        click.echo(textwrap.indent(post_schema, "  "))
+        click.echo("\nSchema diff:\n")
+        diff = list(
+            difflib.unified_diff(prev_schema.splitlines(), post_schema.splitlines())
+        )
+        click.echo("\n".join(diff[3:]))
+
+
+def _check_stop_before(db, migration_sets, stop_before):
+    "Every --stop-before value must match at least one known migration"
+    if not stop_before:
+        return
+    known_names = set()
+    for migration_set in migration_sets:
+        names = {m.name for m in migration_set.pending(db)}
+        names.update(m.name for m in migration_set.applied(db))
+        known_names.update(names)
+        known_names.update(f"{migration_set.name}:{name}" for name in names)
+    unknown = [value for value in stop_before if value not in known_names]
+    if unknown:
+        raise click.ClickException(
+            "--stop-before did not match any migrations: {}".format(", ".join(unknown))
+        )
+
+
+def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
+    for migration_set in migration_sets:
+        if not isinstance(migration_set, sqlite_utils.Migrations):
+            raise click.ClickException(
+                "Migration set '{}' uses the older sqlite-migrate class, which "
+                "does not support --dry-run".format(migration_set.name)
             )
-            click.echo("\n".join(diff[3:]))
+    if pathlib.Path(db_path).exists():
+        db = sqlite_utils.Database(db_path)
+    else:
+        # A dry run never creates the database file
+        db = sqlite_utils.Database(memory=True)
+    _register_db_for_cleanup(db)
+    _check_stop_before(db, migration_sets, stop_before)
+    prev_schema = db.schema
+    if verbose:
+        click.echo(f"Dry run migrating {db_path}")
+        _echo_schema_before(prev_schema)
+    applied = []
+    skipped = []
+    try:
+        with dry_run(db) as state:
+            for migration_set in migration_sets:
+                matches = _stop_before_for_migration_set(
+                    stop_before, migration_set.name
+                )
+                try:
+                    stop_before_names = migration_set._stop_before_names(db, matches)
+                except ValueError as e:
+                    raise click.ClickException(str(e))
+                applied_in_set, skipped_in_set = migration_set._apply_dry_run(
+                    db, state, stop_before_names
+                )
+                applied.extend(f"{migration_set.name}: {n}" for n in applied_in_set)
+                skipped.extend(f"{migration_set.name}: {n}" for n in skipped_in_set)
+            post_schema = db.schema
+    except MigrationDryRunError as ex:
+        raise click.ClickException(f"Dry run failed: {ex}")
+    if verbose:
+        _echo_schema_after(prev_schema, post_schema)
+        click.echo()
+    if applied:
+        click.echo("Would apply:")
+        for name in applied:
+            click.echo(f"  {name}")
+    else:
+        click.echo("No pending migrations to apply")
+    if skipped:
+        click.echo("Skipped (non-transactional):")
+        for name in skipped:
+            click.echo(f"  {name}")
+    click.echo(f"Dry run complete - no changes were made to {db_path}")
+
+
+@cli.command(name="create-migration")
+@click.argument("name")
+@click.option(
+    "-f",
+    "--file",
+    "file_",
+    type=click.Path(dir_okay=False, allow_dash=False),
+    default="migrations.py",
+    show_default=True,
+    help="Migrations file to add the migration to - created if missing",
+)
+@click.option("--migration-set", help="Migration set to add the migration to")
+@click.option(
+    "--no-transactional",
+    is_flag=True,
+    help="Register the migration with transactional=False",
+)
+@click.option(
+    "--from-schema",
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    help="Create a migration that recreates the schema of this database",
+)
+@click.option(
+    "--no-validate",
+    is_flag=True,
+    help="With --from-schema, skip checking the generated migration",
+)
+def create_migration(
+    name, file_, migration_set, no_transactional, from_schema, no_validate
+):
+    """
+    Add a new migration function to a migrations.py file.
+
+    Create an empty migration to edit by hand:
+
+    \b
+        sqlite-utils create-migration add_weight
+
+    Or create a migration that recreates the schema of an existing
+    database, using CREATE ... IF NOT EXISTS so it does nothing
+    against a database that already has that schema:
+
+    \b
+        sqlite-utils create-migration initial --from-schema data.db
+    """
+    if no_validate and not from_schema:
+        raise click.UsageError("--no-validate can only be used with --from-schema")
+    statements = []
+    source_db = None
+    if from_schema:
+        source_db = sqlite_utils.Database(from_schema)
+        _register_db_for_cleanup(source_db)
+        body = schema_migration_source(source_db)
+        if not body:
+            raise click.ClickException(f"{from_schema} has no schema to recreate")
+        statements = [body]
+
+    file = MigrationsFile(file_)
+    notes = []
+    if file.is_new:
+        if migration_set is None:
+            migration_set = _default_migration_set_name(file_)
+            notes.append(
+                f"Created {file_} with migration set '{migration_set}', named "
+                "after its directory - use --migration-set to choose a different name"
+            )
+        else:
+            notes.append(f"Created {file_} with migration set '{migration_set}'")
+    try:
+        name = file.add_migration(
+            name,
+            statements,
+            migration_set=migration_set,
+            transactional=not no_transactional,
+        )
+    except ValueError as ex:
+        raise click.ClickException(str(ex))
+
+    validation = []
+    if source_db is not None and not no_validate:
+        validation = _validate_schema_migration(
+            source_db, from_schema, name, statements
+        )
+
+    file.write()
+    for note in notes:
+        click.echo(note, err=True)
+    click.echo(f"Created migration {name} in {file_}", err=True)
+    for line in validation:
+        click.echo(line, err=True)
+    click.echo(err=True)
+    source = file.migration_source(cast(str, file.last_function))
+    click.echo(textwrap.indent(source.rstrip(), "    "), err=True)
+
+
+def _validate_schema_migration(source_db, db_path, name, statements):
+    step = _compile_step(statements, ())
+    hint = "use --no-validate to skip this check"
+    # 1. A no-op against the database it came from
+    before = _schema_snapshot(source_db)
+    try:
+        with dry_run(source_db) as state:
+            run_in_dry_run(source_db, state, name, lambda: step(source_db))
+            after = _schema_snapshot(source_db)
+    except (MigrationDryRunError, TransactionError) as ex:
+        raise click.ClickException(f"{ex} - {hint}")
+    if after != before:
+        raise click.ClickException(
+            f"The generated migration would change the schema of {db_path} - {hint}"
+        )
+    # 2. Recreates the same schema in an empty database
+    empty_db = sqlite_utils.Database(memory=True)
+    _register_db_for_cleanup(empty_db)
+    try:
+        with empty_db.atomic():
+            step(empty_db)
+    except Exception as ex:
+        raise click.ClickException(
+            "The generated migration failed against an empty database: "
+            f"{ex} - if {db_path} needs an extension such as SpatiaLite, {hint}"
+        )
+    if _schema_snapshot(empty_db) != before:
+        raise click.ClickException(
+            f"The generated migration did not recreate the schema of {db_path} "
+            f"exactly - {hint}"
+        )
+    return [
+        f"Validated against {db_path} (no changes) and an empty database "
+        "(schema recreated exactly)"
+    ]
 
 
 @cli.command(name="plugins")

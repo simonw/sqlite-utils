@@ -20,7 +20,7 @@ This page lists the ``--help`` for every ``sqlite-utils`` CLI sub-command.
         "query", "memory", "insert", "upsert", "bulk", "search", "transform", "extract",
         "schema", "insert-files", "analyze-tables", "convert", "tables", "views", "rows",
         "triggers", "indexes", "create-database", "create-table", "create-index", "drop-index",
-        "migrate", "enable-fts", "populate-fts", "rebuild-fts", "disable-fts"
+        "migrate", "create-migration", "enable-fts", "populate-fts", "rebuild-fts", "disable-fts"
     ]
     refs = {
         "query": "cli_query",
@@ -51,6 +51,7 @@ This page lists the ``--help`` for every ``sqlite-utils`` CLI sub-command.
         "enable-counts": "cli_enable_counts",
         "bulk": "cli_bulk",
         "migrate": "cli_migrate",
+        "create-migration": "cli_create_migration",
         "create-database": "cli_create_database",
         "create-table": "cli_create_table",
         "drop-table": "cli_drop_table",
@@ -513,6 +514,14 @@ See :ref:`cli_transform_table`.
       --sql                           Output SQL without executing it
       --load-extension TEXT           Path to SQLite extension, with optional
                                       :entrypoint
+      --record FILE                   Write this operation to a migrations file
+                                      instead of running it
+      --migration-name TEXT           Name for the recorded migration function
+      --append                        With --record, add to the last migration
+                                      instead of creating a new one
+      --migration-set TEXT            With --record, the migration set to use
+      --no-validate                   With --record, don't dry run the migration
+                                      against the database
       -h, --help                      Show this message and exit.
 
 
@@ -976,6 +985,14 @@ See :ref:`cli_create_table`.
       --transform               If table already exists, try to transform the schema
       --load-extension TEXT     Path to SQLite extension, with optional :entrypoint
       --strict                  Apply STRICT mode to created table
+      --record FILE             Write this operation to a migrations file instead of
+                                running it
+      --migration-name TEXT     Name for the recorded migration function
+      --append                  With --record, add to the last migration instead of
+                                creating a new one
+      --migration-set TEXT      With --record, the migration set to use
+      --no-validate             With --record, don't dry run the migration against
+                                the database
       -h, --help                Show this message and exit.
 
 
@@ -1006,6 +1023,14 @@ See :ref:`cli_create_index`.
       --if-not-exists, --ignore  Ignore if index already exists
       --analyze                  Run ANALYZE after creating the index
       --load-extension TEXT      Path to SQLite extension, with optional :entrypoint
+      --record FILE              Write this operation to a migrations file instead
+                                 of running it
+      --migration-name TEXT      Name for the recorded migration function
+      --append                   With --record, add to the last migration instead of
+                                 creating a new one
+      --migration-set TEXT       With --record, the migration set to use
+      --no-validate              With --record, don't dry run the migration against
+                                 the database
       -h, --help                 Show this message and exit.
 
 
@@ -1059,6 +1084,9 @@ See :ref:`cli_migrate`.
       Pass --list to see a list of applied and pending migrations without applying
       them.
 
+      Pass --dry-run to apply pending migrations inside a transaction that is then
+      rolled back, to check that they apply cleanly.
+
       Use --stop-before migration_set:name to stop before a migration. This option
       can be used multiple times.
 
@@ -1066,8 +1094,45 @@ See :ref:`cli_migrate`.
       --stop-before TEXT  Stop before applying this migration. Use set:name to
                           target a migration set.
       --list              List migrations without running them
+      --dry-run           Apply pending migrations in a transaction that is rolled
+                          back
       -v, --verbose       Show verbose output
       -h, --help          Show this message and exit.
+
+
+.. _cli_ref_create_migration:
+
+create-migration
+================
+
+See :ref:`cli_create_migration`.
+
+::
+
+    Usage: sqlite-utils create-migration [OPTIONS] NAME
+
+      Add a new migration function to a migrations.py file.
+
+      Create an empty migration to edit by hand:
+
+          sqlite-utils create-migration add_weight
+
+      Or create a migration that recreates the schema of an existing database, using
+      CREATE ... IF NOT EXISTS so it does nothing against a database that already
+      has that schema:
+
+          sqlite-utils create-migration initial --from-schema data.db
+
+    Options:
+      -f, --file FILE       Migrations file to add the migration to - created if
+                            missing  [default: migrations.py]
+      --migration-set TEXT  Migration set to add the migration to
+      --no-transactional    Register the migration with transactional=False
+      --from-schema FILE    Create a migration that recreates the schema of this
+                            database
+      --no-validate         With --from-schema, skip checking the generated
+                            migration
+      -h, --help            Show this message and exit.
 
 
 .. _cli_ref_enable_fts:
@@ -1272,6 +1337,14 @@ See :ref:`cli_add_column`.
       --not-null-default TEXT  Add NOT NULL DEFAULT 'TEXT' constraint
       --ignore                 If column already exists, do nothing
       --load-extension TEXT    Path to SQLite extension, with optional :entrypoint
+      --record FILE            Write this operation to a migrations file instead of
+                               running it
+      --migration-name TEXT    Name for the recorded migration function
+      --append                 With --record, add to the last migration instead of
+                               creating a new one
+      --migration-set TEXT     With --record, the migration set to use
+      --no-validate            With --record, don't dry run the migration against
+                               the database
       -h, --help               Show this message and exit.
 
 
@@ -1487,6 +1560,14 @@ See :ref:`cli_drop_table`.
     Options:
       --ignore               If table does not exist, do nothing
       --load-extension TEXT  Path to SQLite extension, with optional :entrypoint
+      --record FILE          Write this operation to a migrations file instead of
+                             running it
+      --migration-name TEXT  Name for the recorded migration function
+      --append               With --record, add to the last migration instead of
+                             creating a new one
+      --migration-set TEXT   With --record, the migration set to use
+      --no-validate          With --record, don't dry run the migration against the
+                             database
       -h, --help             Show this message and exit.
 
 

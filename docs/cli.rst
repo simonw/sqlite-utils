@@ -1134,6 +1134,49 @@ Use ``--stop-before`` to stop before a named migration. The option can be passed
       --stop-before creatures:add_weight \
       --stop-before sales:drop_index
 
+Use ``--dry-run`` to apply pending migrations inside a transaction that is then rolled back. This checks that they apply cleanly without changing the database, and will not create the database file if it does not exist:
+
+.. code-block:: bash
+
+    sqlite-utils migrate creatures.db --dry-run
+
+See :ref:`migrations_dry_run` for details.
+
+.. _cli_create_migration:
+
+Creating migrations
+===================
+
+The ``create-migration`` command adds an empty migration function to a ``migrations.py`` file in the current directory, creating the file if necessary:
+
+.. code-block:: bash
+
+    sqlite-utils create-migration add_weight
+
+Use ``-f path/to/migrations.py`` to use a different file, and ``--migration-set name`` to choose the migration set. Pass ``--no-transactional`` to register the migration with ``transactional=False``.
+
+To create a first migration that recreates the schema of an existing database, use ``--from-schema``:
+
+.. code-block:: bash
+
+    sqlite-utils create-migration initial --from-schema creatures.db
+
+See :ref:`migrations_bootstrap` for details.
+
+.. _cli_record:
+
+Recording commands as migrations
+================================
+
+The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands accept a ``--record migrations.py`` option. Instead of changing the database, the command writes the equivalent Python code to that file as a new migration:
+
+.. code-block:: bash
+
+    sqlite-utils add-column creatures.db creatures weight float \
+      --record migrations.py
+
+The migration is checked against the database first by applying it in a transaction that is then rolled back. See :ref:`migrations_record` for details, including the ``--append``, ``--migration-name``, ``--migration-set`` and ``--no-validate`` options.
+
 .. _cli_inserting_data:
 
 Inserting JSON data

@@ -1,0 +1,886 @@
+import os
+import pathlib
+import shutil
+import textwrap
+
+import pytest
+from click.testing import CliRunner
+
+from sqlite_utils import Database, cli
+from sqlite_utils.db import DescIndex
+from sqlite_utils.migrations import _schema_snapshot
+from sqlite_utils.recording import Call, UnrecordableValue, render_value
+
+
+@pytest.fixture
+def runner():
+    return CliRunner()
+
+
+@pytest.fixture
+def fixture_db(tmp_path):
+    path = tmp_path / "fixture.db"
+    db = Database(path)
+    db.table("authors").insert_all([{"id": 1, "name": "Ann"}], pk="id")
+    db.table("creatures").insert_all(
+        [
+            {"id": 1, "name": "Cleo", "species": "dog", "age": 5},
+            {"id": 2, "name": "Pancakes", "species": "cat", "age": 3},
+        ],
+        pk="id",
+    )
+    db.close()
+    return path
+
+
+def _snapshot(path):
+    db = Database(path)
+    try:
+        rows = {
+            table: sorted(db.execute(f'select * from "{table}"').fetchall(), key=repr)
+            for table in db.table_names()
+            if not table.startswith(("sqlite_", "_sqlite_migrations"))
+        }
+        return _schema_snapshot(db), rows
+    finally:
+        db.close()
+
+
+EQUIVALENCE_CASES = [
+    ["create-table", "{db}", "dogs", "id", "integer", "name", "text", "--pk", "id"],
+    [
+        "create-table",
+        "{db}",
+        "books",
+        "id",
+        "integer",
+        "title",
+        "text",
+        "author_id",
+        "integer",
+        "score",
+        "float",
+        "--pk",
+        "id",
+        "--not-null",
+        "title",
+        "--default",
+        "score",
+        "1.5",
+        "--fk",
+        "author_id",
+        "authors",
+        "id",
+        "--strict",
+    ],
+    [
+        "create-table",
+        "{db}",
+        "pairs",
+        "a",
+        "text",
+        "b",
+        "text",
+        "--pk",
+        "a",
+        "--pk",
+        "b",
+    ],
+    ["create-table", "{db}", "creatures", "id", "integer", "--ignore"],
+    ["create-table", "{db}", "creatures", "id", "integer", "x", "text", "--replace"],
+    [
+        "create-table",
+        "{db}",
+        "creatures",
+        "id",
+        "integer",
+        "name",
+        "text",
+        "--transform",
+    ],
+    ["add-column", "{db}", "creatures", "weight", "float"],
+    ["add-column", "{db}", "creatures", "untyped"],
+    ["add-column", "{db}", "creatures", "author_id", "integer", "--fk", "authors"],
+    [
+        "add-column",
+        "{db}",
+        "creatures",
+        "author_ref",
+        "integer",
+        "--fk",
+        "authors",
+        "--fk-col",
+        "id",
+    ],
+    [
+        "add-column",
+        "{db}",
+        "creatures",
+        "status",
+        "text",
+        "--not-null-default",
+        "alive",
+    ],
+    ["add-column", "{db}", "creatures", "name", "text", "--ignore"],
+    ["add-column", "{db}", "creatures", "nickname", "text", "--ignore"],
+    ["transform", "{db}", "creatures", "--drop", "species", "--drop", "age"],
+    [
+        "transform",
+        "{db}",
+        "creatures",
+        "--rename",
+        "name",
+        "title",
+        "--type",
+        "age",
+        "text",
+        "--not-null",
+        "species",
+        "--default",
+        "species",
+        "unknown",
+        "--column-order",
+        "species",
+    ],
+    ["transform", "{db}", "creatures", "--pk", "name"],
+    ["transform", "{db}", "creatures", "--pk", "name", "--pk", "species"],
+    ["transform", "{db}", "creatures", "--pk-none"],
+    ["transform", "{db}", "creatures", "--strict"],
+    [
+        "transform",
+        "{db}",
+        "creatures",
+        "--add-foreign-key",
+        "age",
+        "authors",
+        "id",
+    ],
+    ["create-index", "{db}", "creatures", "name"],
+    [
+        "create-index",
+        "{db}",
+        "creatures",
+        "name",
+        "species",
+        "--unique",
+        "--name",
+        "my_index",
+        "--analyze",
+    ],
+    ["create-index", "{db}", "creatures", "--if-not-exists", "--", "-age", "name"],
+    ["drop-table", "{db}", "authors"],
+    ["drop-table", "{db}", "missing", "--ignore"],
+]
+
+
+def _record_args(args, db_path, record_path):
+    args = [str(db_path) if a == "{db}" else a for a in args]
+    if "--" in args:
+        i = args.index("--")
+        return args[:i] + ["--record", str(record_path)] + args[i:]
+    return args + ["--record", str(record_path)]
+
+
+@pytest.mark.parametrize(
+    "args", EQUIVALENCE_CASES, ids=[" ".join(a[:1] + a[2:]) for a in EQUIVALENCE_CASES]
+)
+def test_record_is_equivalent_to_running(runner, fixture_db, tmp_path, args):
+    direct = tmp_path / "direct.db"
+    recorded = tmp_path / "recorded.db"
+    shutil.copy(fixture_db, direct)
+    shutil.copy(fixture_db, recorded)
+    migrations_py = tmp_path / "migrations.py"
+
+    result = runner.invoke(
+        cli.cli,
+        [str(direct) if a == "{db}" else a for a in args],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+
+    before = recorded.read_bytes()
+    result = runner.invoke(
+        cli.cli, _record_args(args, recorded, migrations_py), catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+    assert "Recorded migration" in result.output
+    # Recording never modifies the database
+    assert recorded.read_bytes() == before
+
+    result = runner.invoke(
+        cli.cli, ["migrate", str(recorded), str(migrations_py)], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+    assert _snapshot(recorded) == _snapshot(direct)
+
+
+def test_record_output_and_file(runner, tmp_path):
+    db_path = tmp_path / "data.db"
+    migrations_py = tmp_path / "project" / "migrations.py"
+    migrations_py.parent.mkdir()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "create-table",
+            str(db_path),
+            "creatures",
+            "id",
+            "integer",
+            "name",
+            "text",
+            "--pk",
+            "id",
+            "--record",
+            str(migrations_py),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        f"Created {migrations_py} with migration set 'project', named after its "
+        "directory - use --migration-set to choose a different name\n"
+        f"Recorded migration create_table_creatures in {migrations_py}\n"
+        f"Validated against an in-memory database, since {db_path} does not exist, "
+        "(1 pending migration applied and rolled back)\n"
+        "\n"
+        "    @migrations()\n"
+        "    def create_table_creatures(db):\n"
+        '        db.table("creatures").create({"id": "INTEGER", "name": "TEXT"}, pk="id")\n'
+    )
+    # Validation against a missing database does not create it
+    assert not db_path.exists()
+
+    result = runner.invoke(
+        cli.cli,
+        [
+            "add-column",
+            str(db_path),
+            "creatures",
+            "weight",
+            "float",
+            "--record",
+            str(migrations_py),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "(2 pending migrations applied and rolled back)" in result.output
+    assert migrations_py.read_text() == textwrap.dedent("""\
+        from sqlite_utils import Migrations
+
+        migrations = Migrations("project")
+
+
+        @migrations()
+        def create_table_creatures(db):
+            db.table("creatures").create({"id": "INTEGER", "name": "TEXT"}, pk="id")
+
+
+        @migrations()
+        def add_column_creatures_weight(db):
+            db.table("creatures").add_column("weight", "float")
+        """)
+    assert not db_path.exists()
+
+
+def _migrations_file(tmp_path, body=""):
+    path = tmp_path / "migrations.py"
+    path.write_text(
+        'from sqlite_utils import Migrations\n\nmigrations = Migrations("test")\n'
+        + body
+    )
+    return path
+
+
+def test_record_failed_validation_leaves_file_untouched(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    original = migrations_py.read_text()
+    before = fixture_db.read_bytes()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "add-column",
+            str(fixture_db),
+            "missing_table",
+            "weight",
+            "float",
+            "--record",
+            str(migrations_py),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "Validation against" in result.output
+    assert "Migration 'add_column_missing_table_weight' failed" in result.output
+    assert migrations_py.read_text() == original
+    assert fixture_db.read_bytes() == before
+
+
+def test_record_validation_runs_pending_migrations_first(runner, fixture_db, tmp_path):
+    # The new step depends on a pending migration that creates the table
+    migrations_py = _migrations_file(
+        tmp_path,
+        '\n\n@migrations()\ndef create_dogs(db):\n    db.table("dogs").insert({"id": 1})\n',
+    )
+    result = runner.invoke(
+        cli.cli,
+        ["add-column", str(fixture_db), "dogs", "name", "--record", str(migrations_py)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "(2 pending migrations applied and rolled back)" in result.output
+    assert "dogs" not in Database(fixture_db).table_names()
+
+
+def test_record_no_validate_does_not_open_database(runner, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    result = runner.invoke(
+        cli.cli,
+        [
+            "add-column",
+            str(tmp_path / "missing" / "dir" / "data.db"),
+            "creatures",
+            "weight",
+            "--record",
+            str(migrations_py),
+            "--no-validate",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Validated" not in result.output
+    assert "def add_column_creatures_weight(db):" in migrations_py.read_text()
+
+
+def test_record_skips_non_transactional(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path,
+        '\n\n@migrations(transactional=False)\ndef compact(db):\n    db.execute("VACUUM")\n',
+    )
+    result = runner.invoke(
+        cli.cli,
+        ["drop-table", str(fixture_db), "authors", "--record", str(migrations_py)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Skipped (non-transactional): compact" in result.output
+
+
+@pytest.mark.parametrize(
+    "extra,error",
+    [
+        (["--migration-name", "x"], "--migration-name can only be used with --record"),
+        (["--append"], "--append can only be used with --record"),
+        (["--migration-set", "x"], "--migration-set can only be used with --record"),
+        (["--no-validate"], "--no-validate can only be used with --record"),
+    ],
+)
+def test_record_options_require_record(runner, fixture_db, extra, error):
+    result = runner.invoke(cli.cli, ["drop-table", str(fixture_db), "authors"] + extra)
+    assert result.exit_code == 2
+    assert error in result.output
+
+
+def test_record_rejects_load_extension(runner, fixture_db, tmp_path):
+    result = runner.invoke(
+        cli.cli,
+        [
+            "drop-table",
+            str(fixture_db),
+            "authors",
+            "--load-extension",
+            "spatialite",
+            "--record",
+            str(tmp_path / "migrations.py"),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--load-extension cannot be used with --record" in result.output
+
+
+def test_record_rejects_transform_sql(runner, fixture_db, tmp_path):
+    result = runner.invoke(
+        cli.cli,
+        [
+            "transform",
+            str(fixture_db),
+            "creatures",
+            "--drop",
+            "age",
+            "--sql",
+            "--record",
+            str(tmp_path / "migrations.py"),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--sql cannot be used with --record" in result.output
+
+
+@pytest.mark.parametrize("command", ["add-column", "create-index"])
+def test_missing_database_without_record(runner, tmp_path, command):
+    # The exists=True check moved into the command body
+    result = runner.invoke(cli.cli, [command, str(tmp_path / "nope.db"), "t", "c"])
+    assert result.exit_code == 2
+    assert "does not exist" in result.output
+    assert not (tmp_path / "nope.db").exists()
+
+
+def test_record_append(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    runner.invoke(
+        cli.cli,
+        ["create-migration", "setup", "-f", str(migrations_py)],
+        catch_exceptions=False,
+    )
+    for column in ("weight", "height"):
+        result = runner.invoke(
+            cli.cli,
+            [
+                "add-column",
+                str(fixture_db),
+                "creatures",
+                column,
+                "float",
+                "--record",
+                str(migrations_py),
+                "--append",
+                "--migration-name",
+                "setup",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert f"Appended to migration setup in {migrations_py}" in result.output
+    assert migrations_py.read_text().endswith(
+        "@migrations()\ndef setup(db):\n"
+        '    db.table("creatures").add_column("weight", "float")\n'
+        '    db.table("creatures").add_column("height", "float")\n'
+    )
+    # --migration-name with --append is an assertion
+    result = runner.invoke(
+        cli.cli,
+        [
+            "drop-table",
+            str(fixture_db),
+            "authors",
+            "--record",
+            str(migrations_py),
+            "--append",
+            "--migration-name",
+            "other",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "The last migration in set 'test' is 'setup', not 'other'" in result.output
+
+
+def test_record_append_to_applied_migration_warns(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path, "\n\n@migrations()\ndef setup(db):\n    pass\n"
+    )
+    runner.invoke(
+        cli.cli,
+        ["migrate", str(fixture_db), str(migrations_py)],
+        catch_exceptions=False,
+    )
+    result = runner.invoke(
+        cli.cli,
+        [
+            "add-column",
+            str(fixture_db),
+            "creatures",
+            "weight",
+            "--record",
+            str(migrations_py),
+            "--append",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        f"Warning: Migration 'setup' is already applied to {fixture_db}. The new "
+        "step was validated, but this database will not receive it."
+    ) in result.output
+    # The new step is still validated
+    result = runner.invoke(
+        cli.cli,
+        [
+            "add-column",
+            str(fixture_db),
+            "missing",
+            "weight",
+            "--record",
+            str(migrations_py),
+            "--append",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "no such table: missing" in result.output
+
+
+def test_record_name_already_applied_is_error(runner, fixture_db, tmp_path):
+    # A migration that was applied, then deleted from the file
+    migrations_py = _migrations_file(
+        tmp_path, "\n\n@migrations()\ndef drop_table_authors(db):\n    pass\n"
+    )
+    runner.invoke(
+        cli.cli,
+        ["migrate", str(fixture_db), str(migrations_py)],
+        catch_exceptions=False,
+    )
+    _migrations_file(tmp_path)
+    result = runner.invoke(
+        cli.cli,
+        [
+            "drop-table",
+            str(fixture_db),
+            "authors",
+            "--record",
+            str(migrations_py),
+            "--migration-name",
+            "drop_table_authors",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "has already been applied" in result.output
+
+
+def test_record_explicit_name_already_registered(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path, "\n\n@migrations()\ndef setup(db):\n    pass\n"
+    )
+    result = runner.invoke(
+        cli.cli,
+        [
+            "drop-table",
+            str(fixture_db),
+            "authors",
+            "--record",
+            str(migrations_py),
+            "--migration-name",
+            "setup",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "Migration 'setup' is already registered in set 'test'" in result.output
+
+
+def test_record_default_name_deduplicated(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    for _ in range(2):
+        result = runner.invoke(
+            cli.cli,
+            [
+                "create-index",
+                str(fixture_db),
+                "creatures",
+                "--if-not-exists",
+                "--record",
+                str(migrations_py),
+                "--",
+                "-name",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+    content = migrations_py.read_text()
+    assert "from sqlite_utils.db import DescIndex" in content
+    assert "def create_index_creatures_name(db):" in content
+    assert "def create_index_creatures_name_2(db):" in content
+
+
+def test_record_migration_set(runner, fixture_db, tmp_path):
+    migrations_py = tmp_path / "migrations.py"
+    migrations_py.write_text(
+        "from sqlite_utils import Migrations\n\n"
+        'a = Migrations("a")\nb = Migrations("b")\n'
+    )
+    args = ["drop-table", str(fixture_db), "authors", "--record", str(migrations_py)]
+    result = runner.invoke(cli.cli, args)
+    assert result.exit_code == 1
+    assert "contains more than one migration set (a, b)" in result.output
+    result = runner.invoke(cli.cli, args + ["--migration-set", "b"])
+    assert result.exit_code == 0, result.output
+    assert "@b()\ndef drop_table_authors(db):" in migrations_py.read_text()
+
+
+# create-migration
+
+
+def test_create_migration_scaffold(runner, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(
+        cli.cli, ["create-migration", "add_weight", "--migration-set", "creatures"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        "Created migrations.py with migration set 'creatures'\n"
+        "Created migration add_weight in migrations.py\n"
+        "\n"
+        "    @migrations()\n"
+        "    def add_weight(db):\n"
+        "        pass\n"
+    )
+    result = runner.invoke(
+        cli.cli, ["create-migration", "compact", "--no-transactional"]
+    )
+    assert result.exit_code == 0, result.output
+    assert pathlib.Path("migrations.py").read_text() == textwrap.dedent("""\
+        from sqlite_utils import Migrations
+
+        migrations = Migrations("creatures")
+
+
+        @migrations()
+        def add_weight(db):
+            pass
+
+
+        @migrations(transactional=False)
+        def compact(db):
+            pass
+        """)
+    result = runner.invoke(cli.cli, ["create-migration", "add_weight"])
+    assert result.exit_code == 1
+    assert "Migration 'add_weight' is already registered" in result.output
+
+
+def test_create_migration_no_validate_requires_from_schema(runner, tmp_path):
+    result = runner.invoke(
+        cli.cli,
+        ["create-migration", "x", "-f", str(tmp_path / "m.py"), "--no-validate"],
+    )
+    assert result.exit_code == 2
+    assert "--no-validate can only be used with --from-schema" in result.output
+
+
+def test_create_migration_from_schema(runner, fixture_db, tmp_path):
+    db = Database(fixture_db)
+    db.table("creatures").create_index(["name"])
+    db.create_view("dogs", "select * from creatures where species = 'dog'")
+    db.table("creatures").enable_fts(["name"], create_triggers=True)
+    db.close()
+    migrations_py = tmp_path / "migrations.py"
+    before = fixture_db.read_bytes()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "create-migration",
+            "initial",
+            "--from-schema",
+            str(fixture_db),
+            "-f",
+            str(migrations_py),
+            "--migration-set",
+            "creatures",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        f"Validated against {fixture_db} (no changes) and an empty database "
+        "(schema recreated exactly)"
+    ) in result.output
+    assert fixture_db.read_bytes() == before
+    content = migrations_py.read_text()
+    assert 'CREATE TABLE IF NOT EXISTS "creatures"' in content
+    assert "creatures_fts_data" not in content
+
+    # Applying to the source is a no-op, applying to a new database recreates it
+    source_schema = _snapshot(fixture_db)[0]
+    for path in (fixture_db, tmp_path / "new.db"):
+        result = runner.invoke(
+            cli.cli, ["migrate", str(path), str(migrations_py)], catch_exceptions=False
+        )
+        assert result.exit_code == 0, result.output
+        assert _snapshot(path)[0] == source_schema
+
+
+def test_create_migration_from_empty_schema(runner, tmp_path):
+    Database(tmp_path / "empty.db").vacuum()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "create-migration",
+            "initial",
+            "--from-schema",
+            str(tmp_path / "empty.db"),
+            "-f",
+            str(tmp_path / "migrations.py"),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "has no schema to recreate" in result.output
+    assert not (tmp_path / "migrations.py").exists()
+
+
+# migrate --dry-run
+
+
+def test_migrate_dry_run(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path,
+        textwrap.dedent("""
+
+
+            @migrations()
+            def add_weight(db):
+                db.table("creatures").add_column("weight", float)
+
+
+            @migrations(transactional=False)
+            def compact(db):
+                db.execute("VACUUM")
+            """),
+    )
+    before = fixture_db.read_bytes()
+    result = runner.invoke(
+        cli.cli, ["migrate", str(fixture_db), str(migrations_py), "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        "Would apply:\n"
+        "  test: add_weight\n"
+        "Skipped (non-transactional):\n"
+        "  test: compact\n"
+        f"Dry run complete - no changes were made to {fixture_db}\n"
+    )
+    assert fixture_db.read_bytes() == before
+
+    result = runner.invoke(
+        cli.cli, ["migrate", str(fixture_db), str(migrations_py), "--dry-run", "-v"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Dry run migrating" in result.output
+    assert '"weight"' in result.output.split("Schema diff:")[1]
+    assert fixture_db.read_bytes() == before
+
+    result = runner.invoke(
+        cli.cli,
+        [
+            "migrate",
+            str(fixture_db),
+            str(migrations_py),
+            "--dry-run",
+            "--stop-before",
+            "add_weight",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "No pending migrations to apply" in result.output
+
+
+def test_migrate_dry_run_missing_database(runner, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path,
+        '\n\n@migrations()\ndef one(db):\n    db.table("t").insert({"id": 1})\n',
+    )
+    db_path = tmp_path / "new.db"
+    result = runner.invoke(
+        cli.cli, ["migrate", str(db_path), str(migrations_py), "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "  test: one" in result.output
+    assert not db_path.exists()
+
+
+def test_migrate_dry_run_failure(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(
+        tmp_path, "\n\n@migrations()\ndef commits(db):\n    db.conn.commit()\n"
+    )
+    result = runner.invoke(
+        cli.cli, ["migrate", str(fixture_db), str(migrations_py), "--dry-run"]
+    )
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: Dry run failed: Migration 'commits' tried to COMMIT. Migrations "
+        "that manage their own transactions must be registered with "
+        "transactional=False.\n"
+    )
+
+
+def test_migrate_dry_run_and_list(runner, fixture_db, tmp_path):
+    migrations_py = _migrations_file(tmp_path)
+    result = runner.invoke(
+        cli.cli, ["migrate", str(fixture_db), str(migrations_py), "--dry-run", "--list"]
+    )
+    assert result.exit_code == 2
+    assert "--list and --dry-run cannot be used together" in result.output
+
+
+# Rendering
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("hello", '"hello"'),
+        ('say "hi"', "'say \"hi\"'"),
+        ("it's", '"it\'s"'),
+        ("both ' and \"", "'both \\' and \"'"),
+        ("new\nline", '"new\\nline"'),
+        (1, "1"),
+        (1.5, "1.5"),
+        (True, "True"),
+        (None, "None"),
+        (b"\x00", "b'\\x00'"),
+        (["a", 1], '["a", 1]'),
+        (("a",), '("a",)'),
+        (("a", "b"), '("a", "b")'),
+        ({"a": [1, 2]}, '{"a": [1, 2]}'),
+        ({"b", "a"}, '{"a", "b"}'),
+        (set(), "set()"),
+        (DescIndex("name"), 'DescIndex("name")'),
+    ],
+)
+def test_render_value(value, expected):
+    assert render_value(value) == expected
+    assert eval(expected, {"DescIndex": DescIndex}) == value
+
+
+@pytest.mark.parametrize("value", [float("nan"), object(), {1: object()}])
+def test_render_value_unrecordable(value):
+    with pytest.raises(UnrecordableValue):
+        render_value(value)
+
+
+def test_call_render_drops_defaults_and_wraps():
+    call = Call(
+        "db.table",
+        ("creatures",),
+        "create_index",
+        (["name"],),
+        {"index_name": None, "unique": False, "if_not_exists": True},
+    )
+    assert call.render() == (
+        'db.table("creatures").create_index(["name"], if_not_exists=True)'
+    )
+    long_call = Call(
+        "db.table",
+        ("creatures",),
+        "create",
+        ({"id": "INTEGER", "name": "TEXT", "species": "TEXT", "weight": "FLOAT"},),
+        {"pk": "id", "not_null": ["name"]},
+    )
+    assert long_call.render() == (
+        'db.table("creatures").create(\n'
+        '    {"id": "INTEGER", "name": "TEXT", "species": "TEXT", "weight": "FLOAT"},\n'
+        '    pk="id",\n'
+        '    not_null=["name"],\n'
+        ")"
+    )
+    assert call.required_imports() == frozenset()
+    desc = Call("db.table", ("t",), "create_index", ([DescIndex("a")],))
+    assert desc.required_imports() == {"from sqlite_utils.db import DescIndex"}
+
+
+def test_record_file_mode(runner, fixture_db, tmp_path):
+    migrations_py = tmp_path / "migrations.py"
+    umask = os.umask(0o022)
+    try:
+        result = runner.invoke(
+            cli.cli,
+            [
+                "drop-table",
+                str(fixture_db),
+                "authors",
+                "--record",
+                str(migrations_py),
+                "--migration-set",
+                "x",
+            ],
+        )
+    finally:
+        os.umask(umask)
+    assert result.exit_code == 0, result.output
+    assert migrations_py.stat().st_mode & 0o777 == 0o644
