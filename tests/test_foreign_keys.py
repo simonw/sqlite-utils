@@ -700,3 +700,56 @@ def test_add_foreign_keys_compound_column_count_mismatch_errors(fresh_db):
         )
     assert "same number of columns" in str(ex.value)
     assert fresh_db.table("courses").foreign_keys == []
+
+
+ROWID_ALIAS_SPELLINGS = ("rowid", "ROWID", "_rowid_", "OID")
+
+
+@pytest.mark.parametrize("alias", ROWID_ALIAS_SPELLINGS)
+def test_create_accepts_rowid_alias_target_in_any_case(fresh_db, alias):
+    # Issue #1024: the backend resolves these case-insensitively on
+    # insert/upsert, so the DDL paths should accept them too
+    fresh_db["other"].create({"id": int}, pk="id")
+    fresh_db["t"].create(
+        {"id": int, "parent_id": int}, foreign_keys=[("parent_id", "other", alias)]
+    )
+    foreign_keys = fresh_db["t"].foreign_keys
+    assert len(foreign_keys) == 1
+    assert foreign_keys[0].other_table == "other"
+    assert foreign_keys[0].other_columns == (alias,)
+
+
+@pytest.mark.parametrize("alias", ROWID_ALIAS_SPELLINGS)
+def test_add_foreign_key_accepts_rowid_alias_in_any_case(fresh_db, alias):
+    fresh_db["other"].create({"id": int}, pk="id")
+    fresh_db["t"].create({"id": int, "parent_id": int})
+    fresh_db["t"].add_foreign_key("parent_id", "other", alias)
+    assert fresh_db["t"].foreign_keys[0].other_columns == (alias,)
+
+
+@pytest.mark.parametrize("alias", ROWID_ALIAS_SPELLINGS)
+def test_add_foreign_keys_accepts_rowid_alias_in_any_case(fresh_db, alias):
+    fresh_db["other"].create({"id": int}, pk="id")
+    fresh_db["t"].create({"id": int, "parent_id": int})
+    fresh_db.add_foreign_keys([("t", "parent_id", "other", alias)])
+    assert fresh_db["t"].foreign_keys[0].other_columns == (alias,)
+
+
+@pytest.mark.parametrize("alias", ROWID_ALIAS_SPELLINGS)
+def test_add_column_accepts_rowid_alias_foreign_key(fresh_db, alias):
+    fresh_db["other"].create({"id": int}, pk="id")
+    fresh_db["t"].create({"id": int})
+    fresh_db["t"].add_column("extra", int, fk="other", fk_col=alias)
+    assert fresh_db["t"].columns_dict == {"id": int, "extra": int}
+    assert fresh_db["t"].foreign_keys[0].other_columns == (alias,)
+
+
+@pytest.mark.parametrize("alias", ROWID_ALIAS_SPELLINGS)
+def test_rowid_alias_does_not_hide_a_missing_column(fresh_db, alias):
+    # A name that is not a rowid alias is still rejected
+    fresh_db["other"].create({"id": int}, pk="id")
+    with pytest.raises(AlterError, match="No such column"):
+        fresh_db["t"].create(
+            {"id": int, "parent_id": int},
+            foreign_keys=[("parent_id", "other", alias + "_missing")],
+        )
