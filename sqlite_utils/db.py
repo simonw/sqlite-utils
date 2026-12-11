@@ -2730,11 +2730,12 @@ class Table(Queryable):
             # actions - so dropping the old table would still fire destructive
             # actions on any tables that reference it. Refuse rather than
             # silently modify or delete those rows.
+            folded_table_name = fold_identifier_case(self.name)
             destructive_fks = [
                 (table.name, fk)
                 for table in self.db.tables
                 for fk in table.foreign_keys
-                if fk.other_table == self.name
+                if fold_identifier_case(fk.other_table) == folded_table_name
                 and fk.on_delete in ("CASCADE", "SET NULL", "SET DEFAULT")
             ]
             if destructive_fks:
