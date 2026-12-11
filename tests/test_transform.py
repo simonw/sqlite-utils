@@ -516,7 +516,10 @@ def test_transform_on_delete_cascade_does_not_delete_records(
 
 
 @pytest.mark.parametrize("on_delete", ["CASCADE", "SET NULL", "SET DEFAULT", "cascade"])
-def test_transform_in_transaction_refuses_destructive_on_delete(fresh_db, on_delete):
+@pytest.mark.parametrize("referenced_table", ["authors", "AUTHORS"])
+def test_transform_in_transaction_refuses_destructive_on_delete(
+    fresh_db, on_delete, referenced_table
+):
     # PRAGMA foreign_keys is a no-op inside a transaction, so transforming a
     # table referenced by ON DELETE CASCADE / SET NULL / SET DEFAULT foreign
     # keys inside an open transaction would fire those actions when the old
@@ -527,7 +530,7 @@ def test_transform_in_transaction_refuses_destructive_on_delete(fresh_db, on_del
         CREATE TABLE books (
             id INTEGER PRIMARY KEY,
             title TEXT,
-            author_id INTEGER REFERENCES authors(id) ON DELETE {on_delete}
+            author_id INTEGER REFERENCES {referenced_table}(id) ON DELETE {on_delete}
         );
         """)
     fresh_db.table("authors").insert({"id": 1, "name": "Ursula K. Le Guin"})
