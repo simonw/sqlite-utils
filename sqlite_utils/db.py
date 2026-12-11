@@ -39,6 +39,7 @@ from .create_table_parser import (
     parse_column_comments,
     parse_uniques,
     rewrite_check_expression,
+    strip_check_table_qualifier,
     sql_ends_in_line_comment,
 )
 from .utils import (
@@ -2879,7 +2880,11 @@ class Table(Queryable):
                     )
             create_table_checks.append(
                 Check(
-                    rewrite_check_expression(check.check, rename),
+                    # The table is rebuilt under a temporary name, so a
+                    # "t.a" reference would no longer resolve
+                    rewrite_check_expression(
+                        strip_check_table_qualifier(check.check, self.name), rename
+                    ),
                     name=check.name,
                     column=rename.get(owner) or owner,
                 )
