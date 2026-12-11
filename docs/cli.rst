@@ -1248,6 +1248,29 @@ You can add the ``--analyze`` option to run ``ANALYZE`` against the table after 
 .. note::
     In Python: :ref:`table.insert_all() <python_api_bulk_inserts>`  CLI reference: :ref:`sqlite-utils insert <cli_ref_insert>`
 
+Importing Datasette exports
+---------------------------
+
+Add ``_shape=array`` to a Datasette JSON export URL to get one object per row, with column names as keys. Keep any existing parameters, such as ``sql`` for a custom query. The resulting array can be passed directly to ``sqlite-utils insert``.
+
+.. code-block:: bash
+
+    curl --fail --location --output facetable.json \
+        'https://latest.datasette.io/fixtures/facetable.json?_shape=array'
+    sqlite-utils insert saved.db facetable facetable.json
+
+This imports one page of results. If the response contains a ``Link`` header with ``rel="next"``, follow that link, save the next page, and repeat the insert. See the `Datasette pagination documentation <https://docs.datasette.io/en/stable/json_api.html#pagination>`__.
+
+Download a CSV export and pass it to ``insert`` with ``--csv``.
+
+.. code-block:: bash
+
+    curl --fail --location --output facetable.csv \
+        'https://latest.datasette.io/fixtures/facetable.csv'
+    sqlite-utils insert saved-csv.db facetable facetable.csv --csv
+
+Use the JSON export when you need to preserve the distinction between SQL ``NULL`` and an empty string.
+
 .. _cli_inserting_data_binary:
 
 Inserting binary data
