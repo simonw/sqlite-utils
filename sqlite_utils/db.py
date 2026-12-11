@@ -3488,11 +3488,15 @@ class Table(Queryable):
         :param index_name: Name of the index to drop
         :param ignore: Set to ``True`` to ignore the error if the index does not exist
         """
-        if index_name not in {index.name for index in self.indexes}:
+        # SQLite identifiers are case-insensitive, so resolve the caller's
+        # spelling to the actual stored index name before dropping.
+        index_names = [index.name for index in self.indexes]
+        actual_name = resolve_casing(index_name, index_names)
+        if actual_name not in index_names:
             if ignore:
                 return self
             raise OperationalError(f"No index named {index_name} on table {self.name}")
-        self.db.execute(f"DROP INDEX {quote_identifier(index_name)}")
+        self.db.execute(f"DROP INDEX {quote_identifier(actual_name)}")
         return self
 
     def add_column(
