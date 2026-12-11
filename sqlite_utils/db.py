@@ -3558,11 +3558,10 @@ class Table(Queryable):
 
         :param ignore: Set to ``True`` to ignore the error if the table does not exist
         """
-        try:
+        if ignore:
+            self.db.execute(f"DROP TABLE IF EXISTS {quote_identifier(self.name)}")
+        else:
             self.db.execute(f"DROP TABLE {quote_identifier(self.name)}")
-        except sqlite3.OperationalError:
-            if not ignore:
-                raise
 
     def guess_foreign_table(self, column: str) -> str:
         """
@@ -5697,11 +5696,10 @@ class View(Queryable):
         :param ignore: Set to ``True`` to ignore the error if the view does not exist
         """
 
-        try:
+        if ignore:
+            self.db.execute(f"DROP VIEW IF EXISTS {quote_identifier(self.name)}")
+        else:
             self.db.execute(f"DROP VIEW {quote_identifier(self.name)}")
-        except sqlite3.OperationalError:
-            if not ignore:
-                raise
 
 
 def jsonify_if_needed(value: object) -> object:

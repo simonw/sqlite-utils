@@ -1294,6 +1294,26 @@ def test_drop_ignore(fresh_db):
     view.drop(ignore=True)
 
 
+@pytest.mark.parametrize("queryable", ["t", "v"])
+def test_drop_ignore_still_raises_operational_errors(tmpdir, queryable):
+    # https://github.com/simonw/sqlite-utils/issues/1016
+    # ignore=True should only ignore "does not exist", not other errors
+    import sqlite3 as sqlite3_module
+
+    db = Database(str(tmpdir / "locked.db"))
+    db["t"].insert({"id": 1}, pk="id")
+    db.create_view("v", "select * from t")
+
+    other = sqlite3_module.connect(str(tmpdir / "locked.db"))
+    other.execute("BEGIN IMMEDIATE")
+    db.execute("PRAGMA busy_timeout = 0")
+    try:
+        with pytest.raises(sqlite3_module.OperationalError):
+            db[queryable].drop(ignore=True)
+    finally:
+        other.close()
+
+
 def test_insert_all_empty_list(fresh_db):
     fresh_db.table("t").insert({"foo": 1})
     assert fresh_db.table("t").count == 1
