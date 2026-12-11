@@ -32,6 +32,7 @@ from sqlite_utils.db import (
     PrimaryKeyRequired,
     quote_identifier,
 )
+from sqlite_utils.hookspecs import OutputRenderer
 from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
 from sqlite_utils.recording import Call, render_value
 from sqlite_utils.recording import migration_name as _migration_name
@@ -2043,6 +2044,7 @@ def drop_view(path, view, ignore, load_extension):
 @output_options
 @click.option("-r", "--raw", is_flag=True, help="Raw output, first column of first row")
 @click.option("--raw-lines", is_flag=True, help="Raw output, first column of each row")
+@click.option("--format", "output_format", metavar="NAME", help="Plugin output format")
 @click.option(
     "-p",
     "--param",
@@ -2070,8 +2072,9 @@ def query(
     param,
     load_extension,
     functions,
+    output_format=None,
 ):
-    """Execute SQL query and return the results as JSON
+    """Execute SQL query and return the results as JSON by default
 
     Example:
 
@@ -2085,6 +2088,42 @@ def query(
     \b
         echo "select * from chickens" | sqlite-utils data.db -
     """
+    output_renderer = None
+    if output_format is not None:
+        if any(
+            (
+                nl,
+                arrays,
+                csv,
+                tsv,
+                no_headers,
+                table,
+                fmt is not None,
+                json_cols,
+                ascii_,
+                raw,
+                raw_lines,
+            )
+        ):
+            raise click.UsageError(
+                "--format cannot be combined with built-in output options"
+            )
+        renderers = [
+            formats[output_format]
+            for formats in pm.hook.register_output_formats()
+            if output_format in formats
+        ]
+        if not renderers:
+            raise click.BadParameter(
+                f"Unknown output format {output_format!r}", param_hint="--format"
+            )
+        if len(renderers) > 1:
+            raise click.BadParameter(
+                f"Multiple plugins registered output format {output_format!r}",
+                param_hint="--format",
+            )
+        output_renderer = renderers[0]
+
     if sql == "-":
         # Read SQL from standard input
         sql = sys.stdin.read()
@@ -2112,6 +2151,7 @@ def query(
         arrays,
         json_cols,
         ascii_,
+        output_renderer=output_renderer,
     )
 
 
@@ -2341,6 +2381,8 @@ def _execute_query(
     arrays,
     json_cols,
     ascii_,
+    *,
+    output_renderer: OutputRenderer | None = None,
 ):
     with db.conn:
         try:
@@ -2350,11 +2392,18 @@ def _execute_query(
         if cursor.description is None:
             # This was an update/insert
             headers = ["rows_affected"]
-            cursor = [[cursor.rowcount]]
+            rows = [[cursor.rowcount]]
         else:
             headers = [c[0] for c in cursor.description]
-        cursor_or_rows: Any = cursor
-        if raw:
+            rows = cursor
+        cursor_or_rows: Any = rows
+        if output_renderer is not None:
+            try:
+                for chunk in output_renderer(headers, rows):
+                    click.echo(chunk, nl=False, color=True)
+            finally:
+                cursor.close()
+        elif raw:
             row = cursor_or_rows.fetchone()
             data = row[0] if row else None
             if isinstance(data, bytes):
@@ -2362,7 +2411,7 @@ def _execute_query(
             else:
                 sys.stdout.write(str(data))
         elif raw_lines:
-            for row in cursor:
+            for row in rows:
                 data = row[0]
                 if isinstance(data, bytes):
                     sys.stdout.buffer.write(data + b"\n")
@@ -2371,7 +2420,7 @@ def _execute_query(
         elif fmt or table:
             print(
                 tabulate.tabulate(
-                    list(cursor),
+                    list(rows),
                     headers=() if no_headers else headers,
                     tablefmt=fmt or "simple",
                 )
@@ -2380,10 +2429,10 @@ def _execute_query(
             writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
             if not no_headers:
                 writer.writerow(headers)
-            for row in cursor:
+            for row in rows:
                 writer.writerow(row)
         else:
-            for line in output_rows(cursor, headers, nl, arrays, json_cols, ascii_):
+            for line in output_rows(rows, headers, nl, arrays, json_cols, ascii_):
                 click.echo(line)
 
 

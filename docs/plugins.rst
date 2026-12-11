@@ -157,3 +157,36 @@ This registers a SQL function called ``hello`` which takes a single argument and
 .. code-block:: sql
 
     select hello("world"); -- "Hello, world!"
+
+.. _plugins_hooks_register_output_formats:
+
+register_output_formats()
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This hook returns a mapping of case-sensitive format names to renderer functions
+for :ref:`cli_query_plugin_formats`. If multiple installed plugins register the
+requested name, the command reports an error.
+
+A renderer takes two positional arguments. The first is a list of column names
+in query order, including duplicates. The second is an iterable of rows, with
+values in the same order and with their SQLite types preserved. The iterable can
+be consumed once, may be empty, and can be left partially consumed. A statement
+without result columns supplies a single ``rows_affected`` column and a row
+containing the cursor's row count.
+
+The renderer returns an iterable of strings. Each string is written to standard
+output without an added separator or newline.
+
+.. code-block:: python
+
+    import json
+    import sqlite_utils
+
+    def render_json_array_lines(columns, rows):
+        yield json.dumps(columns) + "\n"
+        for row in rows:
+            yield json.dumps(list(row), default=str) + "\n"
+
+    @sqlite_utils.hookimpl
+    def register_output_formats():
+        return {"json-array-lines": render_json_array_lines}

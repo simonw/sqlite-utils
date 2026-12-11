@@ -1,5 +1,4 @@
 import importlib
-import sqlite3
 import sys
 
 import click
@@ -7,6 +6,7 @@ import pytest
 from click.testing import CliRunner
 
 from sqlite_utils import Database, cli, hookimpl, plugins
+from sqlite_utils.utils import sqlite3
 
 
 def _supports_pragma_function_list():
@@ -129,3 +129,143 @@ def test_prepare_connection():
     finally:
         plugins.pm.unregister(name="HelloFunctionPlugin")
         assert plugins.get_plugins() == []
+
+
+@pytest.fixture
+def output_plugin():
+    class OutputPlugin:
+        @hookimpl
+        def register_output_formats(self):
+            return {
+                "test-rows": self.render_rows,
+                "test-first-row": self.render_first_row,
+            }
+
+        def render_rows(self, columns, rows):
+            yield repr(columns) + "\n"
+            for row in rows:
+                yield repr(tuple(row)) + "\n"
+
+        def render_first_row(self, columns, rows):
+            yield repr(next(iter(rows))) + "\n"
+
+    plugin = OutputPlugin()
+    plugins.pm.register(plugin)
+    try:
+        yield plugin
+    finally:
+        plugins.pm.unregister(plugin)
+
+
+@pytest.mark.parametrize("command", [[], ["query"]])
+def test_query_plugin_format(output_plugin, command):
+    result = CliRunner().invoke(
+        cli.cli,
+        command
+        + [
+            ":memory:",
+            "select :value as b, x'FF' as a, null as b",
+            "-p",
+            "value",
+            "hello",
+            "--format",
+            "test-rows",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "['b', 'a', 'b']\n('hello', b'\\xff', None)\n"
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        ("select 1 as a, 2 as b where 0", "['a', 'b']\n"),
+        ("insert into Gosh (c1) values ('one')", "['rows_affected']\n(1,)\n"),
+    ],
+)
+def test_query_plugin_format_empty_and_write_results(
+    output_plugin, db_path, sql, expected
+):
+    result = CliRunner().invoke(
+        cli.cli, ["query", db_path, sql, "--format", "test-rows"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.stdout == expected
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < (3, 35), reason="SQLite does not support RETURNING"
+)
+def test_query_plugin_format_can_stop_reading_returning_rows(output_plugin, db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "query",
+            db_path,
+            "insert into Gosh (c1) values ('one'), ('two') returning c1",
+            "--format",
+            "test-first-row",
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    assert result.stdout == "('one',)\n"
+    assert Database(db_path).execute("select c1 from Gosh order by c1").fetchall() == [
+        ("one",),
+        ("two",),
+    ]
+
+
+@pytest.mark.parametrize(
+    "options,error",
+    [
+        (["--format", "missing"], "Unknown output format 'missing'"),
+        *[
+            (["--format", "test-rows", *flags], "--format cannot be combined")
+            for flags in (
+                ["--nl"],
+                ["--arrays"],
+                ["--csv"],
+                ["--tsv"],
+                ["--no-headers"],
+                ["--table"],
+                ["--fmt", "plain"],
+                ["--json-cols"],
+                ["--ascii"],
+                ["--raw"],
+                ["--raw-lines"],
+            )
+        ],
+    ],
+)
+def test_query_rejects_invalid_plugin_format_options(
+    output_plugin, tmp_path, options, error
+):
+    db = tmp_path / "new.db"
+    result = CliRunner().invoke(
+        cli.cli, ["query", str(db), "create table side_effect (id)", *options]
+    )
+    assert result.exit_code == 2
+    assert error in result.stderr
+    assert not db.exists()
+
+
+def test_query_rejects_ambiguous_plugin_format(output_plugin, tmp_path):
+    second_plugin = type(output_plugin)()
+    plugins.pm.register(second_plugin)
+    try:
+        db = tmp_path / "new.db"
+        result = CliRunner().invoke(
+            cli.cli,
+            [
+                "query",
+                str(db),
+                "create table side_effect (id)",
+                "--format",
+                "test-rows",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "Multiple plugins registered output format 'test-rows'" in result.stderr
+        assert not db.exists()
+    finally:
+        plugins.pm.unregister(second_plugin)
