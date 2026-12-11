@@ -643,6 +643,9 @@ class MigrationsFile:
         if self.exists:
             with open(self.path, encoding="utf-8", newline="") as fp:
                 original = fp.read()
+        # Keep any UTF-8 BOM out of the source so it parses, but write it back
+        self._bom = "\ufeff" if original.startswith("\ufeff") else ""
+        original = original.removeprefix("\ufeff")
         self._lines = _split_lines(original)
         match = re.search(r"\r\n|\r|\n", original)
         self._newline = match.group(0) if match else "\n"
@@ -961,7 +964,7 @@ class MigrationsFile:
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fp:
-                fp.write(source)
+                fp.write(self._bom + source)
             if self.exists:
                 mode = self.path.stat().st_mode & 0o777
             else:
