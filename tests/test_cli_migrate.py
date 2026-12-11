@@ -563,20 +563,52 @@ def test_migrate_skips_ignored_directories(
     db.close()
 
 
-def test_bom_migration_file_list_and_create(tmpdir):
+BOM_MIGRATIONS_SOURCE = (
+    "from sqlite_utils import Migrations\n"
+    'm = Migrations("app")\n'
+    "@m()\n"
+    "def first(db):\n"
+    '    db["one"].insert({"id": 1})\n'
+)
+
+
+@pytest.mark.parametrize("newline", ("\n", "\r\n"))
+def test_migrate_file_with_bom(tmpdir, newline):
     path = pathlib.Path(tmpdir) / "migrations.py"
     path.write_bytes(
-        b"\xef\xbb\xbf" + b'from sqlite_utils import Migrations\r\nm = Migrations("app")\r\n'
+        b"\xef\xbb\xbf" + BOM_MIGRATIONS_SOURCE.replace("\n", newline).encode("utf-8")
     )
     db_path = str(pathlib.Path(tmpdir) / "test.db")
     runner = CliRunner()
-    result = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(path), "--list"])
-    assert result.exit_code == 0, result.output
     result = runner.invoke(
-        sqlite_utils.cli.cli, ["create-migration", "next_step", "--file", str(path)]
+        sqlite_utils.cli.cli, ["migrate", db_path, str(path), "--list"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Migrations for: app" in result.output
+    assert "first" in result.output
+    result = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(path)])
+    assert result.exit_code == 0, result.output
+    db = sqlite_utils.Database(db_path)
+    assert "one" in db.table_names()
+    db.close()
+
+
+@pytest.mark.parametrize("newline", ("\n", "\r\n"))
+def test_create_migration_file_with_bom(tmpdir, newline):
+    path = pathlib.Path(tmpdir) / "migrations.py"
+    path.write_bytes(
+        b"\xef\xbb\xbf"
+        + BOM_MIGRATIONS_SOURCE.replace("\n", newline).encode("utf-8").rstrip()
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        sqlite_utils.cli.cli,
+        ["create-migration", "next_step", "--file", str(path)],
     )
     assert result.exit_code == 0, result.output
     data = path.read_bytes()
     assert data.startswith(b"\xef\xbb\xbffrom sqlite_utils")
+    assert b"\xef\xbb\xbf" not in data[3:]
     assert b"def next_step" in data
-    assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+    if newline == "\r\n":
+        assert b"\n" not in data.replace(b"\r\n", b"")
