@@ -616,7 +616,9 @@ def hash_record(record: dict[str, Any], keys: Iterable[str] | None = None) -> st
     ).hexdigest()
 
 
-def dedupe_keys(keys: Iterable[str]) -> list[str]:
+def dedupe_keys(
+    keys: Iterable[str], *, normalize: Callable[[str], str] = str
+) -> list[str]:
     """
     Rename duplicates in a list of column names so every name is unique,
     by appending ``_2``, ``_3``... to later occurrences - skipping any
@@ -626,24 +628,26 @@ def dedupe_keys(keys: Iterable[str]) -> list[str]:
     column names would otherwise silently overwrite each other.
 
     :param keys: List of column names, possibly containing duplicates
+    :param normalize: Comparison key for detecting collisions without changing spelling
     """
     keys = list(keys)
-    taken = set(keys)
+    taken = set(map(normalize, keys))
     if len(taken) == len(keys):
         # No duplicates - the common case
         return keys
     seen: set = set()
     result = []
     for key in keys:
-        if key in seen:
-            new_key = key
-            suffix = 2
-            while new_key in seen or new_key in taken:
-                new_key = f"{key}_{suffix}"
-                suffix += 1
-            key = new_key
-        seen.add(key)
-        result.append(key)
+        candidate = key
+        comparison = normalize(candidate)
+        if comparison in seen:
+            for suffix in itertools.count(2):
+                candidate = f"{key}_{suffix}"
+                comparison = normalize(candidate)
+                if comparison not in taken and comparison not in seen:
+                    break
+        seen.add(comparison)
+        result.append(candidate)
     return result
 
 
