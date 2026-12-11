@@ -380,6 +380,7 @@ COLUMN_TYPE_MAPPING: dict[Any, str] = {
     list: "TEXT",
     bytes.__class__: "BLOB",
     bytes: "BLOB",
+    bytearray: "BLOB",
     memoryview: "BLOB",
     datetime.datetime: "TEXT",
     datetime.date: "TEXT",
