@@ -4451,14 +4451,20 @@ class Table(Queryable):
             has_extracts = bool(extracts)
             for record in chunk:
                 # Pad short records with None, truncate long ones
-                record = list(record[:num_columns])
-                record += [None] * (num_columns - len(record))
                 if hash_id:
+                    record = list(record[:num_columns])
+                    record += [None] * (num_columns - len(record))
                     record.insert(
                         0,
                         hash_record(dict(zip(record_columns, record)), hash_id_columns),
                     )
-                record_values = [jsonify_if_needed(v) for v in record]
+                    record_values = [jsonify_if_needed(v) for v in record]
+                elif (record_len := len(record)) < num_columns:
+                    record_values = [jsonify_if_needed(v) for v in record] + [None] * (
+                        num_columns - record_len
+                    )
+                else:
+                    record_values = [jsonify_if_needed(v) for v in record[:num_columns]]
                 # Only process extracts if there are any
                 if has_extracts:
                     for i, key in enumerate(all_columns):
@@ -5095,10 +5101,12 @@ class Table(Queryable):
                     # row when we can identify it from the record's primary key
                     # values, rather than leaving them stale or unset.
                     if list_mode:
-                        values = list(cast(Sequence[Any], first_record))
+                        values = cast(Sequence[Any], first_record)
                         if hash_id:
                             # Pad a short record with None, as when it was inserted
-                            values += [None] * (len(column_names) - len(values))
+                            padded = list(values)
+                            padded += [None] * (len(column_names) - len(padded))
+                            values = padded
                         first_record_dict = dict(zip(column_names, values))
                     else:
                         first_record_dict = cast(dict[str, Any], first_record)
