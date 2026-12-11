@@ -1496,6 +1496,49 @@ def test_transform_check_rewrite_does_not_rename_collations_or_cast_types(fresh_
     assert "AND category != ''" in check
 
 
+@pytest.mark.parametrize(
+    "create_sql,table,expected",
+    (
+        (
+            "CREATE TABLE t (a INTEGER CHECK (t.a > 0), b TEXT)",
+            "t",
+            Check("a > 0", column="a"),
+        ),
+        (
+            "CREATE TABLE t (a INTEGER, b TEXT, CHECK (T.a > 0 AND main.t.a < 10))",
+            "t",
+            Check("a > 0 AND a < 10"),
+        ),
+        (
+            'CREATE TABLE "my table" (a INTEGER, b TEXT, CHECK ("my table".a > 0))',
+            "my table",
+            Check("a > 0"),
+        ),
+    ),
+)
+def test_transform_check_with_table_qualified_columns(
+    fresh_db, create_sql, table, expected
+):
+    # The table is rebuilt under a temporary name, so "t.a" would not resolve
+    fresh_db.execute(create_sql)
+    fresh_db.table(table).insert({"a": 1, "b": "x"})
+    fresh_db.table(table).transform(types={"b": int})
+    assert fresh_db.table(table).checks == [expected]
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        fresh_db.table(table).insert({"a": -1, "b": 1})
+
+
+def test_transform_check_with_table_qualified_columns_and_rename(fresh_db):
+    fresh_db.execute("CREATE TABLE t (a INTEGER, b INTEGER, CHECK (t.a < t.b))")
+    fresh_db.table("t").insert({"a": 1, "b": 2})
+    fresh_db.table("t").transform(rename={"a": "low"})
+    assert fresh_db.table("t").checks == [Check("low < b")]
+    # A column that happens to share the table's name is not a qualifier
+    fresh_db.execute("CREATE TABLE u (u INTEGER, CHECK (u > 0))")
+    fresh_db.table("u").transform(rename={"u": "v"})
+    assert fresh_db.table("u").checks == [Check("v > 0")]
+
+
 def test_transform_drops_check_owned_by_dropped_column(fresh_db):
     fresh_db.execute("""
         CREATE TABLE t (
