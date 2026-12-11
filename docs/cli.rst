@@ -146,7 +146,7 @@ Use ``--ascii`` to escape non-ASCII characters as ``\uXXXX`` sequences instead:
 
     [{"text": "\u65e5\u672c\u8a9e"}]
 
-The ``--ascii`` option can help on systems that cannot display or process UTF-8, such as Windows consoles using a legacy code page. On Windows, setting the ``PYTHONUTF8=1`` environment variable is an alternative fix for ``UnicodeEncodeError`` crashes when redirecting output to a file.
+The ``--ascii`` option can help on systems that cannot display or process UTF-8, such as Windows consoles using a legacy code page. Output redirected to a file or pipe is always written as UTF-8, matching the encoding ``sqlite-utils insert`` expects by default, unless the ``PYTHONIOENCODING`` environment variable selects a different encoding.
 
 .. _cli_query_binary_json:
 

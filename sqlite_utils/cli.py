@@ -171,6 +171,36 @@ def _ensure_path_exists(path):
 @click.version_option()
 def cli():
     "Commands for interacting with a SQLite database"
+    _use_utf8_for_redirected_stdout()
+
+
+def _use_utf8_for_redirected_stdout():
+    """Write UTF-8 when stdout is redirected to a file or pipe.
+
+    Python encodes redirected output with the locale encoding (cp1252 on most
+    Windows systems), so exported CSV and JSON could not be read back by
+    sqlite-utils, which reads UTF-8 by default, and characters outside the
+    locale encoding raised UnicodeEncodeError. Terminals and an explicit
+    PYTHONIOENCODING are left alone.
+    """
+    stream = sys.stdout
+    if os.environ.get("PYTHONIOENCODING"):
+        return
+    if not isinstance(stream, io.TextIOWrapper) or stream.isatty():
+        return
+    if (stream.encoding or "").replace("_", "-").lower() not in ("utf-8", "utf8"):
+        stream.reconfigure(encoding="utf-8")
+
+
+def _csv_stdout():
+    """Return stdout ready for csv.writer, which writes its own line endings.
+
+    Without this, Windows newline translation turned every row ending into
+    CR CR LF. Translation is a no-op on other platforms.
+    """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(newline="")
+    return sys.stdout
 
 
 @cli.command()
@@ -269,7 +299,7 @@ def tables(
             )
         )
     elif csv or tsv:
-        writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
+        writer = csv_std.writer(_csv_stdout(), dialect="excel-tab" if tsv else "excel")
         if not no_headers:
             writer.writerow(headers)
         for row in _iter():
@@ -2377,7 +2407,9 @@ def _execute_query(
                 )
             )
         elif csv or tsv:
-            writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
+            writer = csv_std.writer(
+                _csv_stdout(), dialect="excel-tab" if tsv else "excel"
+            )
             if not no_headers:
                 writer.writerow(headers)
             for row in cursor:
