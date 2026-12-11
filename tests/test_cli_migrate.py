@@ -561,3 +561,22 @@ def test_migrate_skips_ignored_directories(
     db = sqlite_utils.Database(root / "data.db")
     assert {"foo", "bar"} <= set(db.table_names())
     db.close()
+
+
+def test_bom_migration_file_list_and_create(tmpdir):
+    path = pathlib.Path(tmpdir) / "migrations.py"
+    path.write_bytes(
+        b"\xef\xbb\xbf" + b'from sqlite_utils import Migrations\r\nm = Migrations("app")\r\n'
+    )
+    db_path = str(pathlib.Path(tmpdir) / "test.db")
+    runner = CliRunner()
+    result = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(path), "--list"])
+    assert result.exit_code == 0, result.output
+    result = runner.invoke(
+        sqlite_utils.cli.cli, ["create-migration", "next_step", "--file", str(path)]
+    )
+    assert result.exit_code == 0, result.output
+    data = path.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbffrom sqlite_utils")
+    assert b"def next_step" in data
+    assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")

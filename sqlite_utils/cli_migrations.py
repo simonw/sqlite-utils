@@ -419,7 +419,8 @@ def _compatible_migration_set(obj):
 def _load_migration_sets(files):
     migration_sets: list[Any] = []
     for filepath in files:
-        code = filepath.read_text()
+        # Compile from bytes so a UTF-8 BOM or coding declaration is honoured
+        code = filepath.read_bytes()
         namespace = {
             "__file__": str(filepath),
             "__name__": "__sqlite_utils_migration__",
