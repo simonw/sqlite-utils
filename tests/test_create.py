@@ -1839,3 +1839,28 @@ def test_insert_numpy_booleans(fresh_db, create_first):
         "select enabled, typeof(enabled) from flags order by rowid"
     ).fetchall() == [(1, "integer"), (0, "integer")]
     assert table.count_where("enabled = 1") == 1
+
+
+@pytest.mark.parametrize("create_first", (False, True))
+def test_insert_numpy_strings(fresh_db, create_first):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("strings")
+    if create_first:
+        table.create({"name": str})
+    table.insert({"name": np.str_("hello")})
+    table.insert_all([{"name": np.str_("world")}])
+    assert table.columns_dict == {"name": str}
+    # Stored as text, and not rejected by the type mapping
+    assert fresh_db.execute(
+        "select name, typeof(name) from strings order by rowid"
+    ).fetchall() == [("hello", "text"), ("world", "text")]
+
+
+def test_insert_numpy_bytes(fresh_db):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("blobs")
+    table.insert({"data": np.bytes_(b"\x00\x01")})
+    assert table.columns_dict == {"data": bytes}
+    assert fresh_db.execute("select data, typeof(data) from blobs").fetchall() == [
+        (b"\x00\x01", "blob")
+    ]
