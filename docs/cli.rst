@@ -356,6 +356,25 @@ To return the first column of each result as raw data, separated by newlines, us
 
     sqlite-utils photos.db "select caption from photos" --raw-lines > captions.txt
 
+.. _cli_query_plugin_formats:
+
+Using plugin output formats
+---------------------------
+
+Use ``--format NAME`` to select an output format provided by an installed plugin.
+For example, with a plugin that registers a ``geojson`` format:
+
+.. code-block:: bash
+
+    sqlite-utils query places.db "select * from places" --format geojson > places.geojson
+
+You can also omit ``query`` and use the flag with the default query command.
+``--format`` cannot be combined with ``--nl``, ``--arrays``, ``--csv``, ``--tsv``,
+``--no-headers``, ``--table``, ``--fmt``, ``--json-cols``, ``--ascii``,
+``--raw`` or ``--raw-lines``.
+
+See :ref:`plugins_hooks_register_output_formats` for how to write a renderer.
+
 .. _cli_query_parameters:
 
 Using named parameters

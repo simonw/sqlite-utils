@@ -103,7 +103,7 @@ See :ref:`cli_query`.
 
     Usage: sqlite-utils query [OPTIONS] PATH SQL
 
-      Execute SQL query and return the results as JSON
+      Execute SQL query and return the results as JSON by default
 
       Example:
 
@@ -139,6 +139,7 @@ See :ref:`cli_query`.
                                   \uXXXX
       -r, --raw                   Raw output, first column of first row
       --raw-lines                 Raw output, first column of each row
+      --format NAME               Plugin output format
       -p, --param <TEXT TEXT>...  Named :parameters for SQL query
       --functions TEXT            Python code or a file path defining custom SQL
                                   functions; can be used multiple times
