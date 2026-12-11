@@ -2889,6 +2889,8 @@ Enabling cached counts
 
 The ``sqlite-utils enable-counts`` command can be used to configure these triggers, either for every table in the database or for specific tables.
 
+Running the command again upgrades older count triggers and refreshes the cached counts for the selected tables.
+
 .. code-block:: bash
 
     # Configure triggers for every table in the database
