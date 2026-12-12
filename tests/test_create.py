@@ -1586,6 +1586,112 @@ def test_create_transform_keyword_literal_defaults_unchanged(fresh_db):
     assert not any(sql.startswith("CREATE TABLE") for sql, _ in traces)
 
 
+def _index_columns(table):
+    return {index.name: index.columns for index in table.indexes}
+
+
+@pytest.mark.parametrize(
+    "method_name", ("insert", "insert_all", "upsert", "upsert_all", "create")
+)
+def test_indexes_created_with_table(fresh_db, method_name):
+    table = fresh_db.table("dogs")
+    method = getattr(table, method_name)
+
+    def records(record):
+        return [record] if method_name.endswith("_all") else record
+
+    if method_name == "create":
+        first = {"id": int, "name": str, "species": str, "hobbies": str}
+    else:
+        first = records({"id": 1, "name": "Cleo", "species": "Mutt", "hobbies": "Fun"})
+    method(first, pk="id", indexes=[("name", "species"), "hobbies"])
+    expected = {
+        "idx_dogs_name_species": ["name", "species"],
+        "idx_dogs_hobbies": ["hobbies"],
+    }
+    assert _index_columns(table) == expected
+    # Indexes are only created if the table is being created
+    if method_name != "create":
+        method(
+            records(
+                {"id": 2, "name": "Pancakes", "species": "Corgi", "hobbies": "Naps"}
+            ),
+            indexes=["species"],
+        )
+        assert table.count == 2
+        assert _index_columns(table) == expected
+
+
+def test_create_table_indexes(fresh_db):
+    table = fresh_db.create_table(
+        "dogs",
+        {"id": int, "name": str, "age": int},
+        pk="id",
+        # Iterators and differently cased column names work too
+        indexes=["NAME", iter(["name", "age"])],
+    )
+    assert _index_columns(table) == {
+        "idx_dogs_NAME": ["name"],
+        "idx_dogs_name_age": ["name", "age"],
+    }
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected_indexes",
+    (
+        ({"ignore": True}, {}),
+        ({"if_not_exists": True}, {}),
+        ({"transform": True}, {}),
+        ({"replace": True}, {"idx_dogs_name": ["name"]}),
+    ),
+)
+def test_create_indexes_table_already_exists(fresh_db, kwargs, expected_indexes):
+    fresh_db.table("dogs").create({"id": int, "name": str}, pk="id")
+    # The extra column means transform=True has to transform the table
+    fresh_db.table("dogs").create(
+        {"id": int, "name": str, "age": int}, pk="id", indexes=["name"], **kwargs
+    )
+    assert _index_columns(fresh_db.table("dogs")) == expected_indexes
+
+
+@pytest.mark.parametrize("use_create_table", (True, False))
+def test_create_indexes_invalid_column(fresh_db, use_create_table):
+    indexes = ["name", ("id", "nope")]
+    with pytest.raises(InvalidColumns) as ex:
+        if use_create_table:
+            fresh_db.create_table("dogs", {"id": int, "name": str}, indexes=indexes)
+        else:
+            fresh_db.table("dogs").insert({"id": 1, "name": "Cleo"}, indexes=indexes)
+    assert ex.value.args == (
+        "Invalid index columns ['nope'] for table dogs with columns ['id', 'name']",
+    )
+    # The table is rolled back along with any indexes created before the error
+    assert not fresh_db.table("dogs").exists()
+
+
+def test_create_indexes_invalid_column_replace_keeps_table(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id")
+    with pytest.raises(InvalidColumns):
+        fresh_db.create_table(
+            "dogs", {"id": int, "name": str}, pk="id", replace=True, indexes=["nope"]
+        )
+    # The table dropped by replace=True is restored
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo"}]
+
+
+def test_indexes_table_configuration(fresh_db):
+    table = fresh_db.table("dogs", pk="id", indexes=["name"])
+    table.insert({"id": 1, "name": "Cleo"})
+    assert _index_columns(table) == {"idx_dogs_name": ["name"]}
+
+
+def test_indexes_persist_after_create_655(fresh_db):
+    table = fresh_db.table("dogs")
+    table.create({"id": int, "name": str}, pk="id", indexes=["name"])
+    assert table._defaults["indexes"] == ["name"]
+
+
 def test_rename_table(fresh_db):
     fresh_db.table("t").insert({"foo": "bar"})
     assert ["t"] == fresh_db.table_names()
