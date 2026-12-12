@@ -1913,7 +1913,8 @@ class Database:
           tuples - for compound foreign keys, ``column`` and ``other_column`` can
           be tuples of column names
         """
-        # foreign_keys is a list of explicit 4-tuples
+        # Validation and schema construction both iterate these definitions.
+        foreign_keys = list(foreign_keys)
         if not all(
             isinstance(fk, ForeignKey)
             or (isinstance(fk, (list, tuple)) and len(fk) == 4)
