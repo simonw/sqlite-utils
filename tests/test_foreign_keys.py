@@ -87,6 +87,36 @@ def test_foreign_keys_are_sortable(fresh_db):
     assert fks[1].column == "category_id"
 
 
+@pytest.mark.parametrize("as_objects", [False, True], ids=["tuples", "objects"])
+@pytest.mark.parametrize(
+    "iterable_factory",
+    [list, tuple, iter, lambda items: (item for item in items)],
+    ids=["list", "tuple", "iterator", "generator"],
+)
+def test_add_foreign_keys_iterable(fresh_db, as_objects, iterable_factory):
+    fresh_db.execute("PRAGMA foreign_keys = ON")
+    fresh_db["authors"].insert({"id": 1}, pk="id")
+    fresh_db["categories"].insert({"id": 1}, pk="id")
+    original = {"title": "Hedgehogs", "author_id": 1, "category_id": 1}
+    fresh_db["books"].insert(original)
+    definitions = [
+        ("books", "author_id", "authors", "id"),
+        ("books", "category_id", "categories", "id"),
+    ]
+    expected = [ForeignKey(*definition) for definition in definitions]
+    foreign_keys = expected if as_objects else definitions
+
+    fresh_db.add_foreign_keys(iterable_factory(foreign_keys))
+
+    assert sorted(fresh_db["books"].foreign_keys) == expected
+    for column in ("author_id", "category_id"):
+        with pytest.raises(
+            sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"
+        ):
+            fresh_db["books"].insert({**original, column: 999})
+    assert list(fresh_db["books"].rows) == [original]
+
+
 def test_mixed_compound_and_single_foreign_keys_are_sortable():
     # compound FKs have column=None, which must not break sorting
     # against single-column FKs (None < str raises TypeError)
