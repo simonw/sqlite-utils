@@ -1279,6 +1279,8 @@ def insert_upsert_implementation(
                 # Read first 2048 bytes and use that to detect
                 assert sniff_buffer is not None
                 first_bytes = sniff_buffer.peek(2048)
+                if not first_bytes:
+                    raise click.ClickException("Empty CSV or TSV input")
                 dialect = csv_std.Sniffer().sniff(
                     first_bytes.decode(encoding, "ignore")
                 )
@@ -1290,7 +1292,9 @@ def insert_upsert_implementation(
             if quotechar:
                 csv_reader_args["quotechar"] = quotechar
             reader = csv_std.reader(decoded, **csv_reader_args)
-            first_row = next(reader)
+            first_row = next(reader, None)
+            if first_row is None:
+                raise click.ClickException("Empty CSV or TSV input")
             if no_headers:
                 headers = [f"untitled_{i + 1}" for i in range(len(first_row))]
                 reader = itertools.chain([first_row], reader)

@@ -24,6 +24,22 @@ def test_insert_simple(tmpdir):
     assert [] == db.table("dogs").indexes
 
 
+@pytest.mark.parametrize(
+    "options", [["--csv"], ["--tsv"], ["--sniff"], ["--no-headers"]]
+)
+def test_insert_empty_delimited_input(db_path, options):
+    db = Database(db_path)
+    db["items"].insert({"id": 1})
+    db.close()
+
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "items", "-", "--truncate", *options], input=b""
+    )
+    assert result.exit_code == 1
+    assert "Error: Empty CSV or TSV input" in result.output
+    assert list(Database(db_path)["items"].rows) == [{"id": 1}]
+
+
 def test_insert_from_stdin(tmpdir):
     db_path = str(tmpdir / "dogs.db")
     result = CliRunner().invoke(
