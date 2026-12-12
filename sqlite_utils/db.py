@@ -2598,27 +2598,6 @@ class Table(Queryable):
         extracts = self.value_or_default("extracts", extracts)
         strict = self.value_or_default("strict", strict)
 
-        # Store configuration in _defaults for subsequent operations (issue #655)
-        # Don't store pk if hash_id is set, since pk is derived from hash_id in that case
-        if pk is not None and hash_id is None:
-            self._defaults["pk"] = pk
-        if foreign_keys is not None:
-            self._defaults["foreign_keys"] = foreign_keys
-        if column_order is not None:
-            self._defaults["column_order"] = column_order
-        if not_null is not None:
-            self._defaults["not_null"] = not_null
-        if defaults is not None:
-            self._defaults["defaults"] = defaults
-        if hash_id is not None:
-            self._defaults["hash_id"] = hash_id
-        if hash_id_columns is not None:
-            self._defaults["hash_id_columns"] = hash_id_columns
-        if extracts is not None:
-            self._defaults["extracts"] = extracts
-        if strict:
-            self._defaults["strict"] = strict
-
         columns = {name: value for (name, value) in columns.items()}
         with self.db.atomic():
             self.db.create_table(
@@ -2638,6 +2617,27 @@ class Table(Queryable):
                 transform=transform,
                 strict=cast(bool, strict),
             )
+
+        # Store configuration only after creation succeeds (issue #655).
+        # Don't store pk if hash_id is set, since pk is derived from hash_id in that case
+        if pk is not None and hash_id is None:
+            self._defaults["pk"] = pk
+        if foreign_keys is not None:
+            self._defaults["foreign_keys"] = foreign_keys
+        if column_order is not None:
+            self._defaults["column_order"] = column_order
+        if not_null is not None:
+            self._defaults["not_null"] = not_null
+        if defaults is not None:
+            self._defaults["defaults"] = defaults
+        if hash_id is not None:
+            self._defaults["hash_id"] = hash_id
+        if hash_id_columns is not None:
+            self._defaults["hash_id_columns"] = hash_id_columns
+        if extracts is not None:
+            self._defaults["extracts"] = extracts
+        if strict:
+            self._defaults["strict"] = strict
         return self
 
     def duplicate(self, new_name: str) -> "Table":
