@@ -12,7 +12,7 @@ from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
-from sqlite_utils.db import TransactionError
+from sqlite_utils.db import TransactionError, quote_identifier
 
 if TYPE_CHECKING:
     from sqlite_utils.db import Database, Table
@@ -141,12 +141,24 @@ class Migrations:
             result.skipped.extend(skipped)
             return result
         self.ensure_migrations_table(db)
+        table = _table(db, self.migrations_table)
         for migration in self.pending(db):
             name = migration.name
             if name in stop_before_names:
                 return None
             if migration.transactional:
                 with db.atomic():
+                    # A zero-row write locks the tracking table's database
+                    # without acquiring write locks on attached databases.
+                    db.execute(
+                        f"INSERT INTO {quote_identifier(table.name)} (name) "
+                        "SELECT NULL WHERE 0"
+                    )
+                    # A concurrent runner may have committed since pending() read.
+                    if table.count_where(
+                        "migration_set = ? AND name = ?", [self.name, name]
+                    ):
+                        continue
                     migration.fn(db)
                     self._record_applied(db, name)
             else:
@@ -228,7 +240,8 @@ class Migrations:
         """
         table = _table(db, self.migrations_table)
         if not table.exists():
-            table.create(
+            db.create_table(
+                table.name,
                 {
                     "id": int,
                     "migration_set": str,
@@ -236,13 +249,16 @@ class Migrations:
                     "applied_at": str,
                 },
                 pk="id",
+                if_not_exists=True,
             )
-            table.create_index(["migration_set", "name"], unique=True)
         elif table.pks != ["id"]:
             table.transform(pk="id")
-            unique_indexes = {tuple(index.columns) for index in table.indexes}
-            if ("migration_set", "name") not in unique_indexes:
-                table.create_index(["migration_set", "name"], unique=True)
+        columns = ["migration_set", "name"]
+        # Recover if a previous runner stopped after creating the table.
+        if not any(
+            index.unique and index.columns == columns for index in table.indexes
+        ):
+            table.create_index(columns, unique=True, if_not_exists=True)
 
     def __repr__(self):
         return "<Migrations '{}': [{}]>".format(
