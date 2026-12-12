@@ -1345,6 +1345,22 @@ def test_transform_restores_legacy_alter_table_setting(fresh_db):
     assert fresh_db.execute("PRAGMA legacy_alter_table").fetchone()[0] == 1
 
 
+def test_failed_transform_restores_legacy_alter_table_setting(fresh_db):
+    if sqlite3.sqlite_version_info < (3, 25, 0):
+        pytest.skip("legacy_alter_table pragma requires SQLite 3.25 or higher")
+    dogs = fresh_db.table("dogs").insert({"id": 1, "name": "Cleo"}, pk="id")
+    fresh_db.table("dogs_backup").insert({"id": 2}, pk="id")
+    fresh_db.execute("create view dogs_view as select name from dogs")
+    fresh_db.execute("PRAGMA legacy_alter_table=OFF")
+
+    with pytest.raises(OperationalError, match="already another table or index"):
+        dogs.transform(keep_table="dogs_backup")
+
+    assert fresh_db.execute("PRAGMA legacy_alter_table").fetchone() == (0,)
+    fresh_db.rename_table("dogs", "renamed_dogs")
+    assert list(fresh_db.view("dogs_view").rows) == [{"name": "Cleo"}]
+
+
 def test_transform_preserves_check_constraints(fresh_db):
     fresh_db.execute("""
         CREATE TABLE scores (
