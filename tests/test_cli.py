@@ -1584,6 +1584,21 @@ def test_create_view_replace():
         )
 
 
+def test_create_view_failed_replacement_preserves_view(tmp_path):
+    path = tmp_path / "test.db"
+    with Database(path) as db:
+        db.create_view("report", "select 1 as total")
+
+    result = CliRunner().invoke(
+        cli.cli, ["create-view", str(path), "report", "select from", "--replace"]
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, sqlite3.OperationalError)
+    with Database(path) as db:
+        assert list(db.view("report").rows) == [{"total": 1}]
+
+
 def test_drop_table():
     runner = CliRunner()
     with runner.isolated_filesystem():

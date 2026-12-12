@@ -36,6 +36,13 @@ def test_create_view_replace(fresh_db):
     assert [(3,)] == rows
 
 
+def test_create_view_failed_replacement_preserves_view(fresh_db):
+    fresh_db.create_view("report", "select 1 as total")
+    with pytest.raises(OperationalError, match="syntax error"):
+        fresh_db.create_view("report", "select from", replace=True)
+    assert list(fresh_db.view("report").rows) == [{"total": 1}]
+
+
 def test_create_view_replace_with_same_does_nothing(fresh_db):
     fresh_db.create_view("bar", "select 1 + 1")
     initial_version = fresh_db.execute("PRAGMA schema_version").fetchone()[0]
