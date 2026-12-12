@@ -79,6 +79,8 @@ Migrations and transactions
 
 Each migration runs inside a transaction, together with the ``_sqlite_migrations`` record of it having been applied. If a migration function raises an exception, everything it did is rolled back, no record is written and the migration stays pending - so fixing the error and re-applying will run that migration again from a clean state. Migrations that completed earlier in the same ``apply()`` run stay applied.
 
+When two processes apply migrations to the same database, each transactional migration takes a write lock and checks its record again before calling the migration function. Run migrations registered with ``transactional=False`` from a single process at a time.
+
 Some operations cannot run inside a transaction, for example ``VACUUM`` or changing the journal mode with ``db.enable_wal()``. Register migrations like these with ``transactional=False``:
 
 .. code-block:: python
