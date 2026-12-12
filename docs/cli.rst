@@ -692,6 +692,28 @@ You can return every row in a specified table using the ``rows`` command:
 
 This command accepts the same output options as ``query`` - so you can pass ``--nl``, ``--csv``, ``--tsv``, ``--no-headers``, ``--table`` and ``--fmt``.
 
+If a table is too wide for your terminal, use ``rows --expanded`` to display each record one field per line.
+
+.. code-block:: bash
+
+    sqlite-utils rows dogs.db dogs --expanded
+
+.. code-block:: output
+
+    Record 1
+    id = 1
+    age = 4
+    name = "Cleo"
+
+    Record 2
+    id = 2
+    age = 2
+    name = "Pancakes"
+
+Text uses JSON quoting, so a newline appears as ``\n``. If the output encoding is not UTF-8, non-ASCII characters are escaped too. SQL NULL appears as ``null`` and binary data as a hexadecimal literal such as ``X'00FF'``. If no rows match, the command prints nothing.
+
+``--expanded`` is available only on ``rows``. Use it on its own or with the column selection, filtering and ordering options below. It cannot be combined with other output options.
+
 You can use the ``-c`` option to specify a subset of columns to return:
 
 .. code-block:: bash
