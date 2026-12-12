@@ -102,3 +102,23 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16"])
+@pytest.mark.parametrize("use_read", [False, True])
+def test_update_wrapper_counts_bytes(tmp_path, encoding, use_read):
+    path = tmp_path / "data.csv"
+    path.write_bytes(
+        "".join(f"{i},caf\u00e9 \u2603\n" for i in range(5000)).encode(encoding)
+    )
+    updates = []
+    with open(path, "rb") as fp:
+        decoded = io.TextIOWrapper(fp, encoding=encoding, newline="")
+        wrapper = utils.UpdateWrapper(decoded, updates.append)
+        if use_read:
+            while wrapper.read(1000):
+                pass
+        else:
+            for _ in wrapper:
+                pass
+    assert sum(updates) == path.stat().st_size
