@@ -1245,6 +1245,18 @@ If the input is an empty JSON array (``[]``), ``--truncate`` will still delete t
 
 You can add the ``--analyze`` option to run ``ANALYZE`` against the table after the rows have been inserted.
 
+Add ``--summary`` to write a one-line count of what happened to standard error. It reports how many rows were added to the table, and with ``--ignore`` how many input rows were skipped (``--replace`` reports replaced rows, and ``upsert`` reports updated rows):
+
+.. code-block:: bash
+
+    sqlite-utils insert dogs.db dogs dogs.json --pk=id --ignore --summary
+
+::
+
+    1 row inserted, 1 ignored
+
+The summary works for file and standard input alike, and is written to standard error so it does not mix with other output.
+
 .. note::
     In Python: :ref:`table.insert_all() <python_api_bulk_inserts>`  CLI reference: :ref:`sqlite-utils insert <cli_ref_insert>`
 
