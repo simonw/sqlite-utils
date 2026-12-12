@@ -4303,34 +4303,34 @@ class Table(Queryable):
             if len(columns) != 1:
                 raise ValueError("output= can only be used with a single column")
             output = resolve_casing(output, self.columns_dict)
-            if output not in self.columns_dict:
+
+        with self.db.atomic():
+            if output is not None and output not in self.columns_dict:
                 self.add_column(output, output_type or "text")
+            todo_count = self.count_where(where, where_args) * len(columns)
+            with progressbar(length=todo_count, silent=not show_progress) as bar:
 
-        todo_count = self.count_where(where, where_args) * len(columns)
-        with progressbar(length=todo_count, silent=not show_progress) as bar:
+                def convert_value(v):
+                    bar.update(1)
+                    return jsonify_if_needed(fn(v))
 
-            def convert_value(v):
-                bar.update(1)
-                return jsonify_if_needed(fn(v))
-
-            fn_name = getattr(fn, "__name__", "fn")
-            if fn_name == "<lambda>":
-                fn_name = f"lambda_{abs(hash(fn))}"
-            # replace=True: a previous .convert() may have registered a
-            # different callable under the same name, e.g. two bound methods
-            # called "get" or two functools.partial objects
-            self.db.register_function(convert_value, name=fn_name, replace=True)
-            sql = "update {} set {sets}{where};".format(
-                quote_identifier(self.name),
-                sets=", ".join(
-                    [
-                        f"{quote_identifier(output or column)} = {fn_name}({quote_identifier(column)})"
-                        for column in columns
-                    ]
-                ),
-                where=f" where {where}" if where is not None else "",
-            )
-            with self.db.atomic():
+                fn_name = getattr(fn, "__name__", "fn")
+                if fn_name == "<lambda>":
+                    fn_name = f"lambda_{abs(hash(fn))}"
+                # replace=True: a previous .convert() may have registered a
+                # different callable under the same name, e.g. two bound methods
+                # called "get" or two functools.partial objects
+                self.db.register_function(convert_value, name=fn_name, replace=True)
+                sql = "update {} set {sets}{where};".format(
+                    quote_identifier(self.name),
+                    sets=", ".join(
+                        [
+                            f"{quote_identifier(output or column)} = {fn_name}({quote_identifier(column)})"
+                            for column in columns
+                        ]
+                    ),
+                    where=f" where {where}" if where is not None else "",
+                )
                 self.db.execute(sql, where_args or [])
                 if drop:
                     self.transform(drop=columns)
@@ -4366,19 +4366,17 @@ class Table(Queryable):
                     pk_to_values[row_pk] = values
                 bar.update(1)
 
-        # Add any new columns
         columns_to_create = types_for_column_types(new_column_types)
-        for column_name, column_type in columns_to_create.items():
-            if column_name not in self.columns_dict:
-                self.add_column(column_name, column_type)
 
-        # Run the updates
         with (
             progressbar(
                 length=self.count, silent=not show_progress, label="2: Updating"
             ) as bar,
             self.db.atomic(),
         ):
+            for column_name, column_type in columns_to_create.items():
+                if column_name not in self.columns_dict:
+                    self.add_column(column_name, column_type)
             for pk, updates in pk_to_values.items():
                 self.update(pk, updates)
                 bar.update(1)
