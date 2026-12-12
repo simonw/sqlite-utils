@@ -4036,7 +4036,9 @@ class Table(Queryable):
         :param include_rank: Select the search rank column in the final query
         """
         # Pick names for table and rank column that don't clash
-        original = "original_" if self.name == "original" else "original"
+        original = (
+            "original_" if fold_identifier_case(self.name) == "original" else "original"
+        )
         original_quoted = quote_identifier(original)
         columns_sql = "*"
         columns_with_prefix_sql = f"{original_quoted}.*"
