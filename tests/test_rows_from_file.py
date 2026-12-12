@@ -22,6 +22,27 @@ def test_rows_from_file_detect_format(input, expected_format):
     assert rows_list == [{"id": "1", "name": "Cleo"}]
 
 
+@pytest.mark.parametrize(
+    "input",
+    (
+        b'{"id": 1}\n{"id": 2}\n',
+        b'{"id": 1}\n\n{"id": 2}',
+        b'  {"id": 1}\r\n{"id": 2}\r\n',
+    ),
+)
+def test_rows_from_file_detect_newline_json(input):
+    rows, format = rows_from_file(BytesIO(input))
+    assert format == Format.NL
+    assert list(rows) == [{"id": 1}, {"id": 2}]
+
+
+@pytest.mark.parametrize("input", (b'{"id": 1} x', b'[{"id": 1}]\n[{"id": 2}]'))
+def test_rows_from_file_detect_invalid_json(input):
+    with pytest.raises(json.JSONDecodeError):
+        rows, format = rows_from_file(BytesIO(input))
+        list(rows)
+
+
 @pytest.mark.parametrize("input", (b"", b" \n\t"))
 def test_rows_from_file_empty_input(input):
     rows, format = rows_from_file(BytesIO(input))

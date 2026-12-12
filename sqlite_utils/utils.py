@@ -386,9 +386,14 @@ def rows_from_file(
         if first_bytes.startswith((b"[", b"{")):
             # JSON is read eagerly, so the detection wrapper can close now,
             # including when parsing raises an error.
-            # TODO: Detect newline-JSON
             with buffered:
-                return rows_from_file(buffered, format=Format.JSON)
+                data = buffered.read()
+            try:
+                return rows_from_file(io.BytesIO(data), format=Format.JSON)
+            except json.JSONDecodeError as ex:
+                if ex.msg != "Extra data" or not first_bytes.startswith(b"{"):
+                    raise
+            return rows_from_file(io.BytesIO(data), format=Format.NL)
         else:
             dialect = csv.Sniffer().sniff(
                 first_bytes.decode(encoding or "utf-8-sig", "ignore")
