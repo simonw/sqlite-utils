@@ -53,6 +53,19 @@ def test_convert_where(fresh_db, where, where_args):
     assert list(table.rows) == [{"id": 1, "title": "One"}, {"id": 2, "title": "TWO"}]
 
 
+def test_convert_callback_does_not_shadow_sqlite_function(fresh_db):
+    table = fresh_db.table("table")
+    table.insert_all([{"id": 1, "value": -2}, {"id": 2, "value": -3}], pk="id")
+
+    def abs(value):
+        return value * 10
+
+    table.convert("value", abs, where="abs(value) = ?", where_args=[2])
+
+    assert list(table.rows) == [{"id": 1, "value": -20}, {"id": 2, "value": -3}]
+    assert fresh_db.execute("select abs(-3)").fetchone()[0] == 3
+
+
 def test_convert_handles_falsey_values(fresh_db):
     # Falsey values like 0 should be converted (issue #527)
     table = fresh_db.table("table")
