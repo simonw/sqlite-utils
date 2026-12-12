@@ -1874,15 +1874,13 @@ class Database:
             raise ValueError("Use one or the other of ignore/replace, not both")
         create_sql = f"CREATE VIEW {quote_identifier(name)} AS {sql}"
         if (ignore or replace) and name in self.view_names():
-            # View exists already
-            if ignore:
+            if ignore or create_sql == self[name].schema:
                 return self
-            elif replace:
-                # If SQL is the same, do nothing
-                if create_sql == self[name].schema:
-                    return self
+            with self.atomic():
                 self[name].drop()
-        self.execute(create_sql)
+                self.execute(create_sql)
+        else:
+            self.execute(create_sql)
         return self
 
     def m2m_table_candidates(self, table: str, other_table: str) -> list[str]:

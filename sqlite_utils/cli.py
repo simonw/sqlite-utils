@@ -1982,17 +1982,11 @@ def create_view(path, view, select, ignore, replace, load_extension):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    # Does view already exist?
-    if view in db.view_names():
-        if ignore:
-            return
-        elif replace:
-            db.view(view).drop()
-        else:
-            raise click.ClickException(
-                f'View "{view}" already exists. Use --replace to delete and replace it.'
-            )
-    db.create_view(view, select)
+    if not (ignore or replace) and view in db.view_names():
+        raise click.ClickException(
+            f'View "{view}" already exists. Use --replace to delete and replace it.'
+        )
+    db.create_view(view, select, ignore=ignore, replace=replace and not ignore)
 
 
 @cli.command(name="drop-view")
