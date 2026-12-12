@@ -1,3 +1,7 @@
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
 import pytest
 
 from sqlite_utils.db import Index
@@ -169,6 +173,72 @@ def test_lookup_null_value_idempotent(fresh_db):
     second_id = species.lookup({"name": None})
     assert first_id == second_id
     assert list(species.rows) == [{"id": first_id, "name": None}]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        {"value": UUID(int=42)},
+        {"value": Decimal("1.25")},
+        {"value": {"name": "Palm"}},
+        {"value": datetime(2026, 1, 1, 9, 30)},
+        {"value": datetime(2026, 1, 1, 9, 30), "scope": None},
+    ],
+    ids=["uuid", "decimal", "dict", "datetime", "datetime-with-null"],
+)
+def test_lookup_converted_values(fresh_db, key):
+    # https://github.com/simonw/sqlite-utils/issues/1044
+    table = fresh_db.table("things")
+    first_id = table.lookup(key)
+    assert table.lookup(key) == first_id
+    assert table.count == 1
+
+
+def test_lookup_numpy_scalars(fresh_db):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("things")
+    key = {"enabled": np.bool_(True), "number": np.int64(42)}
+    first_id = table.lookup(key)
+    assert table.lookup(key) == first_id
+    assert table.count == 1
+
+
+def test_lookup_numpy_nan(fresh_db):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("things")
+    first_id = table.lookup({"value": np.float32("nan")})
+    assert table.lookup({"value": np.float32("nan")}) == first_id
+
+
+def test_lookup_prefers_current_numpy_storage(fresh_db):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("flags").create({"id": int, "enabled": bool}, pk="id")
+    table.insert_all([{"id": 7, "enabled": b"\x01"}, {"id": 8, "enabled": 1}])
+    fresh_db.execute("create unique index by_enabled on flags(enabled desc)")
+    assert table.lookup({"enabled": np.bool_(True)}) == 8
+
+
+@pytest.mark.parametrize("number_as_blob", [True, False])
+def test_lookup_numpy_legacy_blobs(fresh_db, number_as_blob):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("things").create(
+        {"id": int, "enabled": bool, "n": int}, pk="id"
+    )
+    number = np.int64(42)
+    # NumPy numbers were converted to native types before booleans were.
+    table.insert(
+        {"id": 7, "enabled": b"\x01", "n": number.tobytes() if number_as_blob else 42}
+    )
+    assert table.lookup({"enabled": np.bool_(True), "n": number}) == 7
+    assert table.count == 1
+
+
+def test_lookup_numpy_legacy_uint64(fresh_db):
+    np = pytest.importorskip("numpy")
+    number = np.uint64(2**63)
+    table = fresh_db.table("things").create({"id": int, "n": int}, pk="id")
+    table.insert({"id": 7, "n": number.tobytes()})
+    assert table.lookup({"n": number}) == 7
 
 
 def test_lookup_compound_key_with_null_idempotent(fresh_db):
