@@ -13,7 +13,7 @@ import secrets
 import textwrap
 import uuid
 from collections import namedtuple
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import (
@@ -2316,6 +2316,8 @@ class Table(Queryable):
         strict: bool = False,
     ):
         super().__init__(db, name)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         self._defaults = {
             "pk": pk,
             "foreign_keys": foreign_keys,
@@ -2595,6 +2597,8 @@ class Table(Queryable):
         defaults = self.value_or_default("defaults", defaults)
         hash_id = self.value_or_default("hash_id", hash_id)
         hash_id_columns = self.value_or_default("hash_id_columns", hash_id_columns)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         extracts = self.value_or_default("extracts", extracts)
         strict = self.value_or_default("strict", strict)
 
@@ -4878,6 +4882,8 @@ class Table(Queryable):
         columns = self.value_or_default("columns", columns)
         strict = self.value_or_default("strict", strict)
 
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         if hash_id_columns and hash_id is None:
             hash_id = "id"
 
