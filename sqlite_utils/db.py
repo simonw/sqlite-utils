@@ -5357,26 +5357,23 @@ class Table(Queryable):
                 self.create_index(lookup_values.keys(), unique=True)
             # IS rather than = so that null values are matched correctly
             wheres = [f"{quote_identifier(column)} IS ?" for column in lookup_values]
-            rows = list(
-                self.rows_where(
-                    " and ".join(wheres), [value for _, value in lookup_values.items()]
-                )
-            )
-            try:
-                return rows[0][resolve_casing(pk, rows[0])]
-            except IndexError:
-                return self.insert(
-                    combined_values,
-                    pk=pk,
-                    foreign_keys=foreign_keys,
-                    column_order=column_order,
-                    not_null=not_null,
-                    defaults=defaults,
-                    extracts=extracts,
-                    conversions=conversions,
-                    columns=columns,
-                    strict=strict,
-                ).last_pk
+            where = " and ".join(wheres)
+            for params in _lookup_params(lookup_values):
+                row = next(self.rows_where(where, params), None)
+                if row is not None:
+                    return row[resolve_casing(pk, row)]
+            return self.insert(
+                combined_values,
+                pk=pk,
+                foreign_keys=foreign_keys,
+                column_order=column_order,
+                not_null=not_null,
+                defaults=defaults,
+                extracts=extracts,
+                conversions=conversions,
+                columns=columns,
+                strict=strict,
+            ).last_pk
         else:
             pk = self.insert(
                 combined_values,
@@ -5718,6 +5715,32 @@ def jsonify_if_needed(value: object) -> object:
         return str(value)
     else:
         return value
+
+
+def _lookup_params(
+    lookup_values: dict[str, Any],
+) -> Generator[list[object], None, None]:
+    """Match the values written by insert() before trying older NumPy formats."""
+    values = lookup_values.values()
+    params = []
+    for value in values:
+        param = jsonify_if_needed(value)
+        # A uint64 outside SQLite's signed integer range can only match a BLOB.
+        if isinstance(param, int) and param >= 2**63:
+            param = value
+        params.append(param)
+    yield params
+    if np is None:
+        return
+    # Older versions stored NumPy booleans as BLOBs, and earlier versions
+    # also stored NumPy integers and floats that way.
+    for types in (np.bool_, (np.integer, np.floating)):
+        if any(isinstance(value, types) for value in values):
+            params = [
+                value if isinstance(value, types) else param
+                for value, param in zip(values, params)
+            ]
+            yield params
 
 
 def resolve_extracts(
