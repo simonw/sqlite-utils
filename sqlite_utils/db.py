@@ -3985,7 +3985,10 @@ class Table(Queryable):
                 WHERE rootpage = 0
                 AND (
                     sql LIKE :like ESCAPE '\\'
-                    OR sql LIKE :like2 ESCAPE '\\'
+                    OR (
+                        sql LIKE :like2 ESCAPE '\\'
+                        AND sql NOT LIKE :not_like2 ESCAPE '\\'
+                    )
                     OR (
                         tbl_name = :table
                         AND sql LIKE '%VIRTUAL TABLE%USING FTS%'
@@ -3995,9 +3998,12 @@ class Table(Queryable):
         escaped_name = (
             self.name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         )
+        # A quote followed by another quote is escaped, not the end of the name.
+        quoted_name = quote_identifier(escaped_name)
         args = {
             "like": f"%VIRTUAL TABLE%USING FTS%content=[{escaped_name}]%",
-            "like2": f'%VIRTUAL TABLE%USING FTS%content="{escaped_name}"%',
+            "like2": f"%VIRTUAL TABLE%USING FTS%content={quoted_name}%",
+            "not_like2": f'%VIRTUAL TABLE%USING FTS%content={quoted_name}"%',
             "table": self.name,
         }
         rows = self.db.execute(sql, args).fetchall()
