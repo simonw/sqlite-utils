@@ -283,6 +283,12 @@ def _extra_key_strategy(
             raise RowError(f"Row {row} contained these extra values: {extras}")
         else:
             extras_value = row.pop(None)
+            if extras_key in row:
+                raise RowError(
+                    f"extras_key {extras_key!r} is already a column name, so the "
+                    f"extra values {extras_value} in row {row} cannot be stored "
+                    "under it. Use a different extras_key."
+                )
             row_out = cast(Row, row)
             row_out[extras_key] = cast(RowValue, extras_value)
             yield row_out
@@ -328,6 +334,8 @@ def rows_from_file(
     You can instead ignore the extra data by passing ``ignore_extras=True``.
 
     Or pass ``extras_key="rest"`` to put those additional values in a list in a key called ``rest``.
+    If ``extras_key`` matches a column name in the header, a ``sqlite_utils.utils.RowError`` will be
+    raised for any row with extra values, rather than overwriting that column's value.
 
     :param fp: a file-like object containing binary data
     :param format: the format to use - omit this to detect the format
