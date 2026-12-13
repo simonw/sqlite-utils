@@ -324,6 +324,26 @@ def test_table_default_values(fresh_db, value):
     assert default_values == {"value": value}
 
 
+@pytest.mark.parametrize(
+    "value",
+    (
+        -5,
+        # Too large to round-trip through a float without losing precision
+        -9007199254740993,
+        # SQLite's minimum signed 64-bit integer
+        -9223372036854775808,
+    ),
+)
+def test_table_default_values_negative_integers(fresh_db, value):
+    # -5.0 == -5 in Python, so check the type as well as the value
+    fresh_db["default_values"].insert(
+        {"nodefault": 1, "value": value}, defaults={"value": value}
+    )
+    default_value = fresh_db["default_values"].default_values["value"]
+    assert type(default_value) is int
+    assert default_value == value
+
+
 def test_pks_use_primary_key_declaration_order(fresh_db):
     # PRIMARY KEY (a, b) declared against columns stored in order (b, a) -
     # pks must follow the declaration order, which is what SQLite uses to
