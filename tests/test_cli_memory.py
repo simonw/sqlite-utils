@@ -354,3 +354,97 @@ def test_memory_return_db(tmpdir):
         db = ctx.invoke(cli.commands["memory"], paths=(path,), return_db=True)
 
     assert db.table_names() == ["dogs"]
+
+
+def test_memory_rejects_ambiguous_alias_name(tmpdir):
+    (tmpdir / "t2.csv").write_text("id,origin\n1,first\n", "utf-8")
+    (tmpdir / "b.csv").write_text("id,origin\n1,second\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            str(tmpdir / "t2.csv"),
+            str(tmpdir / "b.csv"),
+            "select origin from t1 union all select origin from t2",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "Ambiguous input name" in result.output
+    assert '"t2" is the table for' in result.output
+    assert "alias for" in result.output
+
+
+def test_memory_allows_aligned_alias_name(tmpdir):
+    (tmpdir / "b.csv").write_text("id,origin\n1,second\n", "utf-8")
+    (tmpdir / "t2.csv").write_text("id,origin\n1,first\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            str(tmpdir / "b.csv"),
+            str(tmpdir / "t2.csv"),
+            "select origin from t1 union all select origin from t2",
+            "--nl",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        json.loads(line)["origin"] for line in result.output.strip().splitlines()
+    ] == ["second", "first"]
+
+
+def test_memory_allows_lone_alias_shaped_name(tmpdir):
+    (tmpdir / "t2.csv").write_text("id,origin\n1,first\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli, ["memory", str(tmpdir / "t2.csv"), "select origin from t2", "--nl"]
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        json.loads(line)["origin"] for line in result.output.strip().splitlines()
+    ] == ["first"]
+
+
+def test_memory_rejects_ambiguous_name_case_insensitively(tmpdir):
+    (tmpdir / "T2.csv").write_text("id,origin\n1,first\n", "utf-8")
+    (tmpdir / "b.csv").write_text("id,origin\n1,second\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", str(tmpdir / "T2.csv"), str(tmpdir / "b.csv"), "select 1"],
+    )
+    assert result.exit_code != 0
+    assert "Ambiguous input name" in result.output
+
+
+def test_memory_rejects_ambiguous_name_before_reading_inputs(tmpdir):
+    save_to = tmpdir / "saved.db"
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "t2.csv", "b.csv", "select 1", "--save", str(save_to)],
+    )
+    assert result.exit_code != 0
+    assert "Ambiguous input name" in result.output
+    assert not save_to.exists()
+
+
+def test_memory_rejects_a_file_that_shadows_the_stdin_alias(tmpdir):
+    (tmpdir / "t.csv").write_text("id,origin\n1,file\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", str(tmpdir / "t.csv"), "select * from stdin"],
+        input="id,origin\n1,piped\n",
+    )
+    assert result.exit_code != 0
+    assert "Ambiguous input name" in result.output
+
+
+def test_memory_stdin_alias_still_works_with_unrelated_file(tmpdir):
+    (tmpdir / "b.csv").write_text("id,origin\n1,file\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", str(tmpdir / "b.csv"), "select origin from t1", "--nl"],
+        input="id,origin\n1,piped\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        json.loads(line)["origin"] for line in result.output.strip().splitlines()
+    ] == ["piped"]

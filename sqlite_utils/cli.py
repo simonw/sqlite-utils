@@ -2115,6 +2115,64 @@ def query(
     )
 
 
+_ASCII_LOWER = {ord(c): ord(c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+
+
+def _identifier_key(name):
+    "Compare names the way SQLite compares identifiers: ASCII case-insensitively."
+    return name.translate(_ASCII_LOWER)
+
+
+def _memory_import_names(paths):
+    "The table name each memory input will use, worked out without opening anything."
+    stem_counts = {}
+    names = []
+    for path in paths:
+        if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
+            path = path.rsplit(":", 1)[0]
+        if path in ("-", "stdin"):
+            names.append("stdin")
+            continue
+        stem = pathlib.Path(path).stem
+        if stem_counts.get(stem):
+            name = "{}_{}".format(stem, stem_counts[stem])
+        else:
+            name = stem
+        stem_counts[stem] = stem_counts.get(stem, 1) + 1
+        names.append(name)
+    return names
+
+
+def _check_memory_input_names(paths):
+    "Refuse inputs where a file name and a positional alias mean different tables."
+    names = _memory_import_names(paths)
+    conflicts = []
+    for owner, name in enumerate(names):
+        key = _identifier_key(name)
+        for index in range(len(names)):
+            if index == owner:
+                continue
+            aliases = ["t{}".format(index + 1)]
+            if index == 0:
+                aliases.append("t")
+            for alias in aliases:
+                if _identifier_key(alias) == key:
+                    conflicts.append((name, owner, index, alias))
+    if not conflicts:
+        return
+    raise click.ClickException(
+        "Ambiguous input name{}: {}. Rename one of the files so each name refers to a single input.".format(
+            "s" if len(conflicts) > 1 else "",
+            "; ".join(
+                '"{}" is the table for {} and also the {} alias for {}'.format(
+                    name, paths[owner], alias, paths[index]
+                )
+                for name, owner, index, alias in conflicts
+            ),
+        )
+    )
+
+
 @cli.command()
 @click.argument(
     "paths",
@@ -2229,6 +2287,7 @@ def memory(
     if (dump or save or schema or analyze) and not paths:
         paths = [sql]
         sql = None
+    _check_memory_input_names(paths)
     stem_counts = {}
     for i, path in enumerate(paths):
         # Path may have a :format suffix
