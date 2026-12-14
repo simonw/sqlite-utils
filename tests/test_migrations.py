@@ -2,6 +2,8 @@ import pytest
 
 import sqlite_utils
 from sqlite_utils import Migrations
+from sqlite_utils.db import Table
+from sqlite_utils.utils import sqlite3
 
 
 @pytest.fixture
@@ -71,6 +73,116 @@ def test_two_migration_sets(migrations, migrations2):
     migrations.apply(db)
     migrations2.apply(db)
     assert set(db.table_names()) == {"_sqlite_migrations", "dogs", "cats", "dogs2"}
+
+
+def test_concurrent_apply_skips_a_migration_committed_after_pending_read(
+    tmp_path, monkeypatch
+):
+    migrations = Migrations("deploy")
+    calls = []
+
+    @migrations()
+    def backfill(db):
+        calls.append(db)
+        db.table("jobs").insert({"name": "backfill"})
+
+    with sqlite_utils.Database(tmp_path / "deploy.db") as first:
+        with sqlite_utils.Database(tmp_path / "deploy.db") as second:
+            migrations.ensure_migrations_table(first)
+            original_pending = migrations.pending
+
+            def pending(db):
+                snapshot = original_pending(db)
+                if db is first:
+                    # Let the second runner commit before the first uses its snapshot.
+                    migrations.apply(second)
+                return snapshot
+
+            monkeypatch.setattr(migrations, "pending", pending)
+            migrations.apply(first)
+
+            assert calls == [second]
+            assert list(first.table("jobs").rows) == [{"name": "backfill"}]
+            assert [m.name for m in migrations.applied(first)] == ["backfill"]
+
+
+def test_concurrent_migration_table_creation(tmp_path, monkeypatch):
+    migrations = Migrations("deploy")
+    original_exists = Table.exists
+    with (
+        sqlite_utils.Database(tmp_path / "deploy.db") as first,
+        sqlite_utils.Database(tmp_path / "deploy.db") as second,
+    ):
+
+        def exists(table):
+            result = original_exists(table)
+            if (
+                not result
+                and table.db is first
+                and table.name == migrations.migrations_table
+            ):
+                migrations.ensure_migrations_table(second)
+            return result
+
+        monkeypatch.setattr(Table, "exists", exists)
+        migrations.ensure_migrations_table(first)
+
+        table = first.table(migrations.migrations_table)
+        assert table.pks == ["id"]
+        assert [(index.unique, index.columns) for index in table.indexes] == [
+            (1, ["migration_set", "name"])
+        ]
+
+
+def test_ensure_migrations_table_completes_interrupted_initialization():
+    migrations = Migrations("deploy")
+    with sqlite_utils.Database(memory=True) as db:
+        table = db.table(migrations.migrations_table)
+        table.create(
+            {"id": int, "migration_set": str, "name": str, "applied_at": str},
+            pk="id",
+        )
+        assert table.indexes == []
+
+        migrations.ensure_migrations_table(db)
+
+        assert [(index.unique, index.columns) for index in table.indexes] == [
+            (1, ["migration_set", "name"])
+        ]
+
+
+def test_apply_does_not_take_write_lock_on_an_unrelated_attached_database(
+    tmp_path, migrations
+):
+    attached = tmp_path / "reference.db"
+    with (
+        sqlite_utils.Database(tmp_path / "deploy.db") as deploy,
+        sqlite_utils.Database(attached) as writer,
+    ):
+        deploy.execute("ATTACH DATABASE ? AS reference_db", [str(attached)])
+        deploy.execute("PRAGMA busy_timeout = 0")
+        with writer.atomic():
+            writer.execute("CREATE TABLE reference (id INTEGER)")
+            migrations.apply(deploy)
+        assert [m.name for m in migrations.applied(deploy)] == ["m001", "m002"]
+
+
+def test_apply_can_be_retried_after_a_write_lock_timeout(tmp_path, migrations):
+    path = tmp_path / "deploy.db"
+    with (
+        sqlite_utils.Database(path) as deploy,
+        sqlite_utils.Database(path) as writer,
+    ):
+        migrations.ensure_migrations_table(deploy)
+        deploy.execute("PRAGMA busy_timeout = 0")
+        with writer.atomic():
+            writer.execute("CREATE TABLE other_work (id INTEGER)")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                migrations.apply(deploy)
+            assert not deploy.conn.in_transaction
+            assert migrations.applied(deploy) == []
+        migrations.apply(deploy)
+        assert [m.name for m in migrations.applied(deploy)] == ["m001", "m002"]
 
 
 def test_order_does_not_matter(migrations, migrations_not_ordered_alphabetically):
