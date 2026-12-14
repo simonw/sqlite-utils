@@ -3,7 +3,7 @@ import itertools
 import pytest
 
 from sqlite_utils import ANY
-from sqlite_utils.db import InvalidColumns
+from sqlite_utils.db import AlterError, ForeignKey, InvalidColumns
 
 
 @pytest.mark.parametrize("table", [None, "Species"])
@@ -97,6 +97,71 @@ def test_extract_multiple_columns_with_rename(fresh_db):
         {"id": 3, "name": "Tree 3", "common_name_latin_name_id": 3},
         {"id": 4, "name": "Tree 4", "common_name_latin_name_id": 4},
     ]
+
+
+def test_extract_before_swap(fresh_db):
+    fresh_db.execute("PRAGMA foreign_keys=ON")
+    trees = fresh_db.table("trees").insert({"id": 7, "species": "Oak"}, pk="id")
+    calls = []
+
+    def check_species(original, replacement):
+        calls.append(original)
+        old = fresh_db.table(original)
+        new = fresh_db.table(replacement)
+        assert new.foreign_keys == [ForeignKey(replacement, "kind_id", "species", "id")]
+        species = fresh_db.table("species").get(new.get(7)["kind_id"])
+        assert species["name"] == old.get(7)["species"] == "Oak"
+
+    trees.extract(
+        "species",
+        fk_column="kind_id",
+        rename={"species": "name"},
+        before_swap=check_species,
+    )
+    assert calls == ["trees"]
+    assert trees.get(7) == {"id": 7, "kind_id": 1}
+
+
+@pytest.mark.parametrize("existing_lookup", [False, True])
+def test_extract_before_swap_rollback(fresh_db, existing_lookup):
+    trees = fresh_db.table("trees").insert({"id": 7, "species": "Oak"}, pk="id")
+    schema = trees.schema
+    species = fresh_db.table("species")
+    if existing_lookup:
+        species.insert({"id": 1, "species": "Palm"}, pk="id")
+
+    def reject(original, replacement):
+        assert species.count_where("species = 'Oak'") == 1
+        raise ValueError("Unexpected species")
+
+    with fresh_db.atomic():
+        trees.insert({"id": 8, "species": "Pine"})
+        with pytest.raises(ValueError, match="Unexpected species"):
+            trees.extract("species", before_swap=reject)
+        assert fresh_db.conn.in_transaction
+    assert trees.schema == schema
+    assert list(trees.rows) == [
+        {"id": 7, "species": "Oak"},
+        {"id": 8, "species": "Pine"},
+    ]
+    if existing_lookup:
+        assert list(species.rows) == [{"id": 1, "species": "Palm"}]
+        assert not species.indexes
+    else:
+        assert fresh_db.table_names() == ["trees"]
+
+
+@pytest.mark.parametrize("fk_column", [None, "Species_ID"])
+def test_extract_rejects_existing_foreign_key_column(fresh_db, fk_column):
+    species = fresh_db.table("species").insert({"id": 1, "species": "Oak"}, pk="id")
+    row = {"id": 7, "species": "Pine", "species_id": 1}
+    trees = fresh_db.table("trees").insert(
+        row, pk="id", foreign_keys=[("species_id", "species", "id")]
+    )
+    with pytest.raises(AlterError, match="already exists"):
+        trees.extract("species", fk_column=fk_column)
+    assert trees.get(7) == row
+    assert species.count == 1
 
 
 def test_extract_invalid_columns(fresh_db):

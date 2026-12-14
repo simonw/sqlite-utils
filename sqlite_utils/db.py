@@ -3314,6 +3314,8 @@ class Table(Queryable):
         table: str | None = None,
         fk_column: str | None = None,
         rename: dict[str, str] | None = None,
+        *,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Extract specified columns into a separate table.
@@ -3324,6 +3326,7 @@ class Table(Queryable):
         :param table: Name of table in which the new records should be created
         :param fk_column: Name of the foreign key column to populate in the original table
         :param rename: Dictionary of columns that should be renamed when populating the new table
+        :param before_swap: Called with the original and replacement table names once the lookup table is ready. Raise to roll back the extraction.
         """
         rename = rename or {}
         if isinstance(columns, str):
@@ -3338,6 +3341,9 @@ class Table(Queryable):
             table = table or "_".join(columns)
             lookup_table = self.db.table(table)
             fk_column = fk_column or f"{table}_id"
+            retained_columns = self.columns_dict.keys() - set(columns)
+            if resolve_casing(fk_column, retained_columns) in retained_columns:
+                raise AlterError(f"Column {fk_column} already exists in {self.name}")
             magic_lookup_column = f"{fk_column}_{os.urandom(6).hex()}"
 
             # Populate the lookup table with all of the extracted unique values
@@ -3430,15 +3436,15 @@ class Table(Queryable):
                 else:
                     column_order.append(c.name)
 
-            # Drop the unnecessary columns and rename lookup column
+            # Add the foreign key in the same transform so before_swap sees
+            # the final replacement and we only copy the source table once.
             self.transform(
                 drop=set(columns),
                 rename={magic_lookup_column: fk_column},
                 column_order=column_order,
+                add_foreign_keys=[(magic_lookup_column, table, "id")],
+                before_swap=before_swap,
             )
-
-            # And add the foreign key constraint
-            self.add_foreign_key(fk_column, table, "id")
         return self
 
     def create_index(

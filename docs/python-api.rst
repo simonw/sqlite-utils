@@ -2256,6 +2256,30 @@ This produces a lookup table like so:
 
 Rows where every extracted column is ``null`` are not extracted: no record is created for them in the lookup table and their foreign key column is left as ``null``. When extracting multiple columns, rows where at least one of the extracted columns has a value will be extracted as usual.
 
+The foreign key can reuse the name of a column you are extracting. If it would overwrite a column you are keeping, ``.extract()`` raises ``sqlite_utils.db.AlterError``.
+
+As with ``.transform()``, you can pass a :ref:`before_swap callback <python_api_before_swap>`. Both names refer to versions of the source table. The original still has the extracted columns plus a temporary column containing lookup IDs. The replacement has the new foreign key, and the lookup table has already been populated.
+
+For example, you can check that looking up each tree's species gives you the original value. Raising an exception rolls back the entire extraction, including any changes to the lookup table.
+
+.. code-block:: python
+
+    from sqlite_utils.db import quote_identifier
+
+    def check_species(original, replacement):
+        mismatch = db.execute(f"""
+            select old.id
+            from {quote_identifier(original)} as old
+            left join {quote_identifier(replacement)} as new on new.id = old.id
+            left join Species on Species.id = new.Species_id
+            where new.id is null or old.Species is not Species.Species
+            limit 1
+        """).fetchone()
+        if mismatch:
+            raise ValueError(f"Species changed for tree {mismatch[0]}")
+
+    db.table("Trees").extract("Species", before_swap=check_species)
+
 .. note::
     In the CLI: :ref:`sqlite-utils extract <cli_extract>`
 
