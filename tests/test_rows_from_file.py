@@ -112,6 +112,36 @@ def test_rows_from_file_extra_fields_strategies_all_formats(
 
 
 @pytest.mark.parametrize(
+    "delimiter,format",
+    ((",", Format.CSV), ("\t", Format.TSV), (",", None), ("\t", None)),
+)
+def test_rows_from_file_extras_key_matches_column(delimiter, format):
+    # https://github.com/simonw/sqlite-utils/issues/1059
+    rows, _ = rows_from_file(
+        BytesIO(_ragged_file(delimiter)), format=format, extras_key="value"
+    )
+    with pytest.raises(RowError) as ex:
+        list(rows)
+    assert ex.value.args == (
+        "extras_key 'value' is already a column name, so the extra values "
+        "['oops'] in row {'id': '1', 'value': '10'} cannot be stored under it. "
+        "Use a different extras_key.",
+    )
+
+
+@pytest.mark.parametrize(
+    "delimiter,format",
+    ((",", Format.CSV), ("\t", Format.TSV), (",", None), ("\t", None)),
+)
+def test_rows_from_file_extras_key_matches_column_no_extras(delimiter, format):
+    # A matching extras_key is fine if no row has extra values
+    lines = ["id{d}value"] + [f"{i}{{d}}{i * 10}" for i in range(2, 30)]
+    content = "".join(line.format(d=delimiter) + "\n" for line in lines).encode()
+    rows, _ = rows_from_file(BytesIO(content), format=format, extras_key="value")
+    assert list(rows) == _REGULAR_ROWS
+
+
+@pytest.mark.parametrize(
     "input,format",
     (
         (b"id,name\n1,Cleo", Format.CSV),
