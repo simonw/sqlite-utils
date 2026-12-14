@@ -1490,6 +1490,17 @@ def test_create_replace(fresh_db):
     assert fresh_db.table("t").schema == ('CREATE TABLE "t" (\n' '   "name" TEXT\n' ")")
 
 
+def test_failed_create_keeps_configured_primary_key(fresh_db):
+    table = fresh_db.table("stock").create({"id": int, "quantity": int}, pk="id")
+    table.insert({"id": 1, "quantity": 8})
+
+    with pytest.raises(OperationalError):
+        table.create({"id": int}, pk=("id", "missing"), replace=True)
+
+    table.upsert({"id": 1, "quantity": 9})
+    assert list(table.rows) == [{"id": 1, "quantity": 9}]
+
+
 @pytest.mark.parametrize(
     "cols,kwargs,expected_schema,should_transform",
     (
