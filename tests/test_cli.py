@@ -1229,6 +1229,112 @@ def test_rows(db_path, args, expected):
     assert expected == result.output.strip()
 
 
+def test_rows_expanded(db_path):
+    db = Database(db_path)
+    db.executescript("""
+        create table pets (id integer primary key, name text, note text, photo blob);
+        insert into pets values
+            (1, 'Cleo', 'skip', null),
+            (2, 'Zoë', '', X''),
+            (3, 'Skip', null, null),
+            (4, '東京', 'one' || char(10) || 'two', X'00FF'),
+            (5, 'Pancakes', null, null);
+    """)
+    columns = ["-c", "name", "-c", "note", "-c", "photo", "-c", "name"]
+    where = ["--where", "id != :skip", "-p", "skip", "3"]
+    page = ["--order", "id desc", "--offset", "1", "--limit", "2"]
+    result = CliRunner().invoke(
+        cli.cli, ["rows", db_path, "pets", "--expanded"] + columns + where + page
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        'Record 1\nname = "東京"\nnote = "one\\ntwo"\n'
+        "photo = X'00FF'\n"
+        'name = "東京"\n\n'
+        'Record 2\nname = "Zoë"\nnote = ""\n'
+        "photo = X''\n"
+        'name = "Zoë"\n'
+    )
+
+
+def test_rows_expanded_values(db_path):
+    db = Database(db_path)
+    db.execute(
+        "create view v as select 1 as id, null as missing, 'null' as [a\nb], "
+        "'x\u2028y\u2029z\u0085' as note"
+    )
+    result = CliRunner().invoke(cli.cli, ["rows", db_path, "v", "--expanded"])
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        'Record 1\nid = 1\nmissing = null\na\\nb = "null"\n'
+        'note = "x\\u2028y\\u2029z\\u0085"\n'
+    )
+
+
+def test_rows_expanded_empty(db_path):
+    result = CliRunner().invoke(cli.cli, ["rows", db_path, "Gosh", "--expanded"])
+    assert result.exit_code == 0, result.output
+    assert result.output == ""
+
+
+def test_rows_expanded_legacy_encoding(db_path):
+    Database(db_path).execute("create view v as select '東京' as name")
+    result = CliRunner(charset="cp1252").invoke(
+        cli.cli, ["rows", db_path, "v", "--expanded"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == 'Record 1\nname = "\\u6771\\u4eac"\n'
+
+
+def test_rows_expanded_missing_parameter(db_path):
+    result = CliRunner().invoke(
+        cli.cli, ["rows", db_path, "Gosh", "--expanded", "--where", "c1 = :name"]
+    )
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error: ")
+    assert ":name" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--csv"],
+        ["--tsv"],
+        ["-t"],
+        ["--fmt", "github"],
+        ["--fmt", ""],
+        ["--no-headers"],
+        ["--nl"],
+        ["--arrays"],
+        ["--json-cols"],
+        ["--ascii"],
+    ],
+)
+def test_rows_expanded_conflicts(tmp_path, options):
+    path = tmp_path / "missing.db"
+    result = CliRunner().invoke(
+        cli.cli, ["rows", str(path), "t", "--expanded"] + options
+    )
+    assert result.exit_code == 2
+    assert "--expanded cannot be combined" in result.output
+    assert not path.exists()
+
+
+def test_rows_expanded_streams_before_late_error(db_path):
+    db = Database(db_path)
+    # SQLite steps ahead one row. The first row should already have been
+    # printed when evaluating the third row fails.
+    db.executescript("""
+        create table numbers (value integer);
+        insert into numbers values (1), (2), (-9223372036854775808);
+        create view v as select abs(value) as n from numbers;
+    """)
+    result = CliRunner().invoke(cli.cli, ["rows", db_path, "v", "--expanded"])
+    assert result.exit_code == 1
+    assert result.stdout == "Record 1\nn = 1\n"
+    assert "integer overflow" in result.stderr
+
+
 def test_upsert(db_path, tmpdir):
     json_path = str(tmpdir / "dogs.json")
     db = Database(db_path)

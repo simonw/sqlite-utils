@@ -825,6 +825,7 @@ See :ref:`cli_rows`.
       -p, --param <TEXT TEXT>...  Named :parameters for where clause
       --limit INTEGER             Number of rows to return - defaults to everything
       --offset INTEGER            SQL offset to use
+      --expanded                  Show one record at a time, one field per line
       --nl                        Output newline-delimited JSON
       --arrays                    Output rows as arrays instead of objects
       --csv                       Output CSV

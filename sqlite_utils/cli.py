@@ -2070,6 +2070,7 @@ def query(
     param,
     load_extension,
     functions,
+    expanded=False,
 ):
     """Execute SQL query and return the results as JSON
 
@@ -2112,6 +2113,7 @@ def query(
         arrays,
         json_cols,
         ascii_,
+        expanded=expanded,
     )
 
 
@@ -2341,12 +2343,18 @@ def _execute_query(
     arrays,
     json_cols,
     ascii_,
+    expanded=False,
 ):
     with db.conn:
         try:
             cursor = db.execute(sql, dict(param))
-        except OperationalError as e:
-            raise click.ClickException(str(e))
+            if expanded:
+                _print_expanded_rows(cursor)
+                return
+        except sqlite3.Error as e:
+            if expanded or isinstance(e, OperationalError):
+                raise click.ClickException(str(e))
+            raise
         if cursor.description is None:
             # This was an update/insert
             headers = ["rows_affected"]
@@ -2385,6 +2393,35 @@ def _execute_query(
         else:
             for line in output_rows(cursor, headers, nl, arrays, json_cols, ascii_):
                 click.echo(line)
+
+
+def _print_expanded_rows(cursor):
+    # Redirected output may use a legacy Windows encoding.
+    encoding = sys.stdout.encoding or "utf-8"
+    ascii_only = encoding.lower() not in ("utf-8", "utf8")
+
+    def quote(value):
+        # JSON leaves Unicode line separators intact by default.
+        return (
+            json.dumps(value, ensure_ascii=ascii_only)
+            .replace("\u0085", "\\u0085")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+
+    # Escape control characters in column names without the surrounding quotes.
+    labels = [quote(column[0])[1:-1] for column in cursor.description]
+    for number, row in enumerate(cursor, 1):
+        lines = [f"Record {number}"]
+        for label, value in zip(labels, row):
+            if isinstance(value, bytes):
+                text = f"X'{value.hex().upper()}'"
+            else:
+                text = quote(value)
+            lines.append(f"{label} = {text}")
+        if number > 1:
+            click.echo()
+        click.echo("\n".join(lines))
 
 
 @cli.command()
@@ -2512,6 +2549,9 @@ def search(
     type=int,
     help="SQL offset to use",
 )
+@click.option(
+    "--expanded", is_flag=True, help="Show one record at a time, one field per line"
+)
 @output_options
 @load_extension_option
 @click.pass_context
@@ -2525,6 +2565,7 @@ def rows(
     param,
     limit,
     offset,
+    expanded,
     nl,
     arrays,
     csv,
@@ -2543,6 +2584,12 @@ def rows(
     \b
         sqlite-utils rows trees.db Trees
     """
+    if expanded and any(
+        (nl, arrays, csv, tsv, no_headers, table, fmt is not None, json_cols, ascii_)
+    ):
+        raise click.UsageError(
+            "--expanded cannot be combined with other output options"
+        )
     columns = "*"
     if column:
         columns = ", ".join(quote_identifier(c) for c in column)
@@ -2572,6 +2619,7 @@ def rows(
         json_cols=json_cols,
         ascii_=ascii_,
         load_extension=load_extension,
+        expanded=expanded,
     )
 
 
