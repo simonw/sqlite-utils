@@ -3,7 +3,7 @@ import itertools
 import pytest
 
 from sqlite_utils import ANY
-from sqlite_utils.db import AlterError, ForeignKey, InvalidColumns
+from sqlite_utils.db import AlterError, ForeignKey, InvalidColumns, TransactionError
 
 
 @pytest.mark.parametrize("table", [None, "Species"])
@@ -149,6 +149,31 @@ def test_extract_before_swap_rollback(fresh_db, existing_lookup):
         assert not species.indexes
     else:
         assert fresh_db.table_names() == ["trees"]
+
+
+def test_extract_refuses_mixed_case_cascade_before_swap(fresh_db):
+    # extract() opens its own transaction. Dropping trees would cascade to
+    # leaves even though the foreign key spells the parent name differently.
+    fresh_db.execute("PRAGMA foreign_keys=ON")
+    fresh_db.executescript("""
+        CREATE TABLE trees (id INTEGER PRIMARY KEY, species TEXT);
+        CREATE TABLE leaves (tree_id INTEGER REFERENCES TREES(id) ON DELETE CASCADE);
+        INSERT INTO trees VALUES (7, 'Oak');
+        INSERT INTO leaves VALUES (7);
+    """)
+    trees = fresh_db.table("trees")
+    schema = trees.schema
+
+    def before_swap(original, replacement):
+        pytest.fail("before_swap ran despite the cascading foreign key")
+
+    with pytest.raises(TransactionError, match="ON DELETE CASCADE"):
+        trees.extract("species", before_swap=before_swap)
+
+    assert trees.schema == schema
+    assert list(trees.rows) == [{"id": 7, "species": "Oak"}]
+    assert list(fresh_db.table("leaves").rows) == [{"tree_id": 7}]
+    assert not fresh_db.table("species").exists()
 
 
 @pytest.mark.parametrize("fk_column", [None, "Species_ID"])
