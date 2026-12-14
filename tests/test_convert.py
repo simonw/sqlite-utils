@@ -3,6 +3,7 @@ import functools
 import pytest
 
 from sqlite_utils.db import BadMultiValues
+from sqlite_utils.utils import sqlite3
 
 
 @pytest.mark.parametrize(
@@ -83,6 +84,34 @@ def test_convert_output_multiple_column_error(fresh_db):
     with pytest.raises(ValueError) as excinfo:
         table.convert(["title", "other"], lambda v: v, output="out")
         assert "output= can only be used with a single column" in str(excinfo.value)
+
+
+def test_convert_rolls_back_output_column_on_error(fresh_db):
+    table = fresh_db.table("example").insert({"value": "not a number"})
+    original_schema = table.schema
+
+    with pytest.raises(sqlite3.OperationalError, match="user-defined function"):
+        table.convert("value", int, output="converted", output_type=int)
+
+    assert table.schema == original_schema
+    assert list(table.rows) == [{"value": "not a number"}]
+
+
+def test_convert_multi_rolls_back_output_columns_on_error(fresh_db):
+    fresh_db.execute(
+        "CREATE TABLE example (value INTEGER, checked INTEGER CHECK (checked >= 0))"
+    )
+    rows = [{"value": 1, "checked": 0}, {"value": -1, "checked": 0}]
+    table = fresh_db.table("example").insert_all(rows)
+    original_schema = table.schema
+
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        table.convert(
+            "value", lambda value: {"converted": value, "checked": value}, multi=True
+        )
+
+    assert table.schema == original_schema
+    assert list(table.rows) == rows
 
 
 @pytest.mark.parametrize(
