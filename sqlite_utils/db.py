@@ -2668,6 +2668,7 @@ class Table(Queryable):
         column_order: list[str] | None = None,
         keep_table: str | None = None,
         strict: bool | None = None,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Apply an advanced alter table, including operations that are not supported by
@@ -2697,10 +2698,11 @@ class Table(Queryable):
           dropped
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
+        :param before_swap: Called with the original and replacement table names after copying the rows. Raise an exception to roll back the transformation.
         """
         if not self.exists():
             raise ValueError("Cannot transform a table that doesn't exist yet")
-        sqls = self.transform_sql(
+        new_table_name, create_and_copy, swap = self._transform_plan(
             types=types,
             rename=rename,
             drop=drop,
@@ -2765,7 +2767,11 @@ class Table(Queryable):
                 if not defer_foreign_keys_was_on:
                     self.db.execute("PRAGMA defer_foreign_keys=ON;")
             with self.db.atomic():
-                for sql in sqls:
+                for sql in create_and_copy:
+                    self.db.execute(sql)
+                if before_swap is not None:
+                    before_swap(self.name, new_table_name)
+                for sql in swap:
                     self.db.execute(sql)
                 # Run the foreign_key_check before we commit
                 if pragma_foreign_keys_was_on:
@@ -2822,6 +2828,41 @@ class Table(Queryable):
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
         """
+        _, create_and_copy, swap = self._transform_plan(
+            types=types,
+            rename=rename,
+            drop=drop,
+            pk=pk,
+            not_null=not_null,
+            defaults=defaults,
+            drop_foreign_keys=drop_foreign_keys,
+            add_foreign_keys=add_foreign_keys,
+            foreign_keys=foreign_keys,
+            column_order=column_order,
+            tmp_suffix=tmp_suffix,
+            keep_table=keep_table,
+            strict=strict,
+        )
+        return create_and_copy + swap
+
+    def _transform_plan(
+        self,
+        *,
+        types: dict | None,
+        rename: dict | None,
+        drop: Iterable | None,
+        pk: Any | None,
+        not_null: Iterable[str] | None,
+        defaults: dict[str, Any] | None,
+        drop_foreign_keys: Iterable | None,
+        add_foreign_keys: ForeignKeysType | None,
+        foreign_keys: ForeignKeysType | None,
+        column_order: list[str] | None,
+        keep_table: str | None,
+        strict: bool | None,
+        tmp_suffix: str | None = None,
+    ) -> tuple[str, list[str], list[str]]:
+        """Return the replacement table name and the SQL to run on either side of before_swap."""
         if strict is True and not self.db.supports_strict:
             raise TransformError("SQLite does not support STRICT tables")
         types = types or {}
@@ -3093,8 +3134,7 @@ class Table(Queryable):
         if column_order is not None:
             column_order = [rename.get(col) or col for col in column_order]
 
-        sqls = []
-        sqls.append(
+        create_and_copy = [
             self.db.create_table_sql(
                 new_table_name,
                 dict(new_column_pairs),
@@ -3110,7 +3150,7 @@ class Table(Queryable):
                 _uniques=create_table_uniques,
                 _column_collations=create_table_column_collations,
             ).strip()
-        )
+        ]
 
         # Columns being changed from TEXT to a numeric type: coerce empty strings to NULL
         _numeric_sql_types = {"INTEGER", "REAL", "FLOAT", "NUMERIC"}
@@ -3147,11 +3187,11 @@ class Table(Queryable):
             old_cols=", ".join(_copy_expr(col) for col in old_cols),
             new_cols=", ".join(quote_identifier(col) for col in new_cols),
         )
-        sqls.append(copy_sql)
+        create_and_copy.append(copy_sql)
         # Capture indexes before the old table is changed. Simple indexes that
         # reference renamed columns are recreated from structured PRAGMA
         # metadata instead of editing their stored CREATE INDEX SQL.
-        index_drop_sqls = []
+        sqls = []
         index_create_sqls = []
         xindexes_by_name = {index.name: index for index in self.xindexes}
         for index in self.indexes:
@@ -3216,15 +3256,9 @@ class Table(Queryable):
                     table_name=quote_identifier(self.name),
                     columns=", ".join(columns_sql),
                 )
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
-            elif keep_table:
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
+            if renamed_index_column is not None or keep_table:
+                sqls.append(f"DROP INDEX IF EXISTS {quote_identifier(index.name)};")
             index_create_sqls.append(index_sql)
-        sqls.extend(index_drop_sqls)
         # Drop (or keep) the old table, then rename the new one into place.
         # Since SQLite 3.25 ALTER TABLE ... RENAME TO rewrites references to
         # the renamed table in every view definition, which fails if a view
@@ -3272,7 +3306,7 @@ class Table(Queryable):
             )
         # Re-add existing indexes
         sqls.extend(index_create_sqls)
-        return sqls
+        return new_table_name, create_and_copy, sqls
 
     def extract(
         self,

@@ -2030,6 +2030,33 @@ A view that references a column which the transform renamed or dropped will rema
 
 To achieve this, the SQL produced by ``transform_sql()`` turns on ``PRAGMA legacy_alter_table`` for its ``ALTER TABLE ... RENAME TO`` statements, then restores the pragma to the value it had when the SQL was generated - without this, SQLite would attempt to rewrite references to the renamed table in every view definition, which fails when a view references the table that was just dropped.
 
+.. _python_api_before_swap:
+
+Inspecting or modifying the replacement table
+----------------------------------------------
+
+Pass a function as ``before_swap=`` to run it once between steps 3 and 4, when both tables contain data. It receives two strings, the original table name and the temporary name of the replacement table. You can pass these names directly to ``db.table()``.
+
+For example, you can combine two columns into one by reading a column that would otherwise be dropped.
+
+.. code-block:: python
+
+    def combine_names(original, replacement):
+        people = db.table(replacement)
+        for row in db.table(original).rows:
+            name = row["first"] + " " + row["last"]
+            people.update(row["id"], {"name": name})
+
+    db.table("people").transform(
+        rename={"first": "name"},
+        drop={"last"},
+        before_swap=combine_names,
+    )
+
+The callback runs inside the transaction, before the original table is dropped or renamed with ``keep_table=`` and before indexes are recreated on the replacement. Use the same database connection and leave transaction handling to sqlite-utils.
+
+To cancel the transformation, raise an exception. This rolls back the transformation and any writes the callback made on that connection, then propagates the exception to the caller. The callback's return value is ignored.
+
 .. _python_api_transform_sql:
 
 Custom transformations with .transform_sql()
@@ -2037,7 +2064,7 @@ Custom transformations with .transform_sql()
 
 The ``.transform()`` method can handle most cases, but it does not automatically upgrade indexes, views or triggers associated with the table that is being transformed.
 
-If you want to do something more advanced, you can call the ``table.transform_sql(...)`` method with the same arguments that you would have passed to ``table.transform(...)``.
+If you want to do something more advanced, you can call the ``table.transform_sql(...)`` method with the same arguments that you would have passed to ``table.transform(...)``, apart from ``before_swap=``.
 
 This method will return a list of SQL statements that should be executed to implement the change. You can then make modifications to that SQL - or add additional SQL statements - before executing it yourself.
 
