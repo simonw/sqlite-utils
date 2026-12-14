@@ -830,6 +830,20 @@ def test_drop_index_ignore(fresh_db):
     dogs.drop_index("idx_dogs_name", ignore=True)
 
 
+def test_drop_index_case_insensitive(fresh_db):
+    # SQLite identifiers are case-insensitive: a differently-cased name
+    # resolves to the actual index and drops it, with or without ignore=True.
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"name": "Cleo"})
+    dogs.create_index(["name"])
+    dogs.drop_index("IDX_DOGS_NAME")
+    assert dogs.indexes == []
+
+    dogs.create_index(["name"])
+    dogs.drop_index("IDX_DOGS_NAME", ignore=True)
+    assert dogs.indexes == []
+
+
 def test_drop_index_wrong_table(fresh_db):
     dogs = fresh_db.table("dogs")
     cats = fresh_db.table("cats")
