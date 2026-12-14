@@ -1743,6 +1743,20 @@ def test_not_null_persists_after_create_655(fresh_db):
     assert table._defaults["not_null"] == ["name"]
 
 
+@pytest.mark.parametrize(
+    "not_null",
+    [["name"], ("name",), {"name"}, iter(["name"])],
+    ids=["list", "tuple", "set", "iterator"],
+)
+def test_create_transform_accepts_iterable_not_null(fresh_db, not_null):
+    columns = {"id": int, "name": str}
+    table = fresh_db["dogs"].create(columns, pk="id")
+    table.insert({"id": 1, "name": "Cleo"})
+    table.create(columns, pk="id", not_null=not_null, transform=True)
+    assert {c.name for c in table.columns if c.notnull} == {"name"}
+    assert list(table.rows)[0]["name"] == "Cleo"
+
+
 def test_defaults_persist_after_create_655(fresh_db):
     """When defaults is passed to create(), it should be stored in _defaults."""
     table = fresh_db.table("users")
