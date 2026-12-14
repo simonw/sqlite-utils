@@ -3341,7 +3341,7 @@ def convert(
         raise click.ClickException("--drop can only be used with --output or --multi")
     if code == "-":
         # Read code from standard input
-        code = sys.stdin.read()
+        code = sys.stdin.read().removeprefix("\ufeff")
     where_args = dict(param) if param else []
     # Compile the code into a function body called fn(value)
     try:
@@ -3651,7 +3651,7 @@ def _register_functions(db, functions):
     # Check if this is a file path
     if "\n" not in functions and functions.endswith(".py"):
         try:
-            functions = pathlib.Path(functions).read_text()
+            functions = pathlib.Path(functions).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {functions}")
 
@@ -3679,7 +3679,7 @@ def _rows_from_code(code):
     # code may be a path to a .py file
     if "\n" not in code and code.endswith(".py"):
         try:
-            code = pathlib.Path(code).read_text()
+            code = pathlib.Path(code).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {code}")
     namespace: dict[str, Any] = {}

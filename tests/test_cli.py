@@ -912,10 +912,11 @@ def test_hidden_functions_are_hidden(db_path):
     assert "_two" not in functions
 
 
-def test_query_functions_from_file(db_path, tmp_path):
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_query_functions_from_file(db_path, tmp_path, encoding):
     # Create a temporary file with function definitions
     functions_file = tmp_path / "my_functions.py"
-    functions_file.write_text(TEST_FUNCTIONS)
+    functions_file.write_text(TEST_FUNCTIONS, encoding=encoding)
 
     result = CliRunner().invoke(
         cli.cli,
