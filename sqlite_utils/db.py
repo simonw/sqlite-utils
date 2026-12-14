@@ -13,7 +13,7 @@ import secrets
 import textwrap
 import uuid
 from collections import namedtuple
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import (
@@ -1874,15 +1874,13 @@ class Database:
             raise ValueError("Use one or the other of ignore/replace, not both")
         create_sql = f"CREATE VIEW {quote_identifier(name)} AS {sql}"
         if (ignore or replace) and name in self.view_names():
-            # View exists already
-            if ignore:
+            if ignore or create_sql == self[name].schema:
                 return self
-            elif replace:
-                # If SQL is the same, do nothing
-                if create_sql == self[name].schema:
-                    return self
+            with self.atomic():
                 self[name].drop()
-        self.execute(create_sql)
+                self.execute(create_sql)
+        else:
+            self.execute(create_sql)
         return self
 
     def m2m_table_candidates(self, table: str, other_table: str) -> list[str]:
@@ -1913,7 +1911,8 @@ class Database:
           tuples - for compound foreign keys, ``column`` and ``other_column`` can
           be tuples of column names
         """
-        # foreign_keys is a list of explicit 4-tuples
+        # Validation and schema construction both iterate these definitions.
+        foreign_keys = list(foreign_keys)
         if not all(
             isinstance(fk, ForeignKey)
             or (isinstance(fk, (list, tuple)) and len(fk) == 4)
@@ -2316,6 +2315,8 @@ class Table(Queryable):
         strict: bool = False,
     ):
         super().__init__(db, name)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         self._defaults = {
             "pk": pk,
             "foreign_keys": foreign_keys,
@@ -2595,6 +2596,8 @@ class Table(Queryable):
         defaults = self.value_or_default("defaults", defaults)
         hash_id = self.value_or_default("hash_id", hash_id)
         hash_id_columns = self.value_or_default("hash_id_columns", hash_id_columns)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         extracts = self.value_or_default("extracts", extracts)
         strict = self.value_or_default("strict", strict)
 
@@ -2668,6 +2671,7 @@ class Table(Queryable):
         column_order: list[str] | None = None,
         keep_table: str | None = None,
         strict: bool | None = None,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Apply an advanced alter table, including operations that are not supported by
@@ -2697,10 +2701,11 @@ class Table(Queryable):
           dropped
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
+        :param before_swap: Called with the original and replacement table names after copying the rows. Raise an exception to roll back the transformation.
         """
         if not self.exists():
             raise ValueError("Cannot transform a table that doesn't exist yet")
-        sqls = self.transform_sql(
+        new_table_name, create_and_copy, swap = self._transform_plan(
             types=types,
             rename=rename,
             drop=drop,
@@ -2730,11 +2735,12 @@ class Table(Queryable):
             # actions - so dropping the old table would still fire destructive
             # actions on any tables that reference it. Refuse rather than
             # silently modify or delete those rows.
+            folded_table_name = fold_identifier_case(self.name)
             destructive_fks = [
                 (table.name, fk)
                 for table in self.db.tables
                 for fk in table.foreign_keys
-                if fk.other_table == self.name
+                if fold_identifier_case(fk.other_table) == folded_table_name
                 and fk.on_delete in ("CASCADE", "SET NULL", "SET DEFAULT")
             ]
             if destructive_fks:
@@ -2755,6 +2761,7 @@ class Table(Queryable):
                     )
                 )
         defer_foreign_keys_was_on = False
+        legacy_alter_table = self.db.execute("PRAGMA legacy_alter_table").fetchone()
         try:
             if should_disable_foreign_keys:
                 self.db.execute("PRAGMA foreign_keys=0;")
@@ -2765,7 +2772,11 @@ class Table(Queryable):
                 if not defer_foreign_keys_was_on:
                     self.db.execute("PRAGMA defer_foreign_keys=ON;")
             with self.db.atomic():
-                for sql in sqls:
+                for sql in create_and_copy:
+                    self.db.execute(sql)
+                if before_swap is not None:
+                    before_swap(self.name, new_table_name)
+                for sql in swap:
                     self.db.execute(sql)
                 # Run the foreign_key_check before we commit
                 if pragma_foreign_keys_was_on:
@@ -2774,6 +2785,11 @@ class Table(Queryable):
                     ).fetchall()
                     if foreign_key_violations:
                         raise sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+        except BaseException:
+            # Rolling back the schema does not restore this connection setting.
+            if legacy_alter_table is not None:
+                self.db.execute(f"PRAGMA legacy_alter_table={legacy_alter_table[0]};")
+            raise
         finally:
             if should_defer_foreign_keys and not defer_foreign_keys_was_on:
                 self.db.execute("PRAGMA defer_foreign_keys=OFF;")
@@ -2822,6 +2838,41 @@ class Table(Queryable):
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
         """
+        _, create_and_copy, swap = self._transform_plan(
+            types=types,
+            rename=rename,
+            drop=drop,
+            pk=pk,
+            not_null=not_null,
+            defaults=defaults,
+            drop_foreign_keys=drop_foreign_keys,
+            add_foreign_keys=add_foreign_keys,
+            foreign_keys=foreign_keys,
+            column_order=column_order,
+            tmp_suffix=tmp_suffix,
+            keep_table=keep_table,
+            strict=strict,
+        )
+        return create_and_copy + swap
+
+    def _transform_plan(
+        self,
+        *,
+        types: dict | None,
+        rename: dict | None,
+        drop: Iterable | None,
+        pk: Any | None,
+        not_null: Iterable[str] | None,
+        defaults: dict[str, Any] | None,
+        drop_foreign_keys: Iterable | None,
+        add_foreign_keys: ForeignKeysType | None,
+        foreign_keys: ForeignKeysType | None,
+        column_order: list[str] | None,
+        keep_table: str | None,
+        strict: bool | None,
+        tmp_suffix: str | None = None,
+    ) -> tuple[str, list[str], list[str]]:
+        """Return the replacement table name and the SQL to run on either side of before_swap."""
         if strict is True and not self.db.supports_strict:
             raise TransformError("SQLite does not support STRICT tables")
         types = types or {}
@@ -3093,8 +3144,7 @@ class Table(Queryable):
         if column_order is not None:
             column_order = [rename.get(col) or col for col in column_order]
 
-        sqls = []
-        sqls.append(
+        create_and_copy = [
             self.db.create_table_sql(
                 new_table_name,
                 dict(new_column_pairs),
@@ -3110,7 +3160,7 @@ class Table(Queryable):
                 _uniques=create_table_uniques,
                 _column_collations=create_table_column_collations,
             ).strip()
-        )
+        ]
 
         # Columns being changed from TEXT to a numeric type: coerce empty strings to NULL
         _numeric_sql_types = {"INTEGER", "REAL", "FLOAT", "NUMERIC"}
@@ -3147,11 +3197,11 @@ class Table(Queryable):
             old_cols=", ".join(_copy_expr(col) for col in old_cols),
             new_cols=", ".join(quote_identifier(col) for col in new_cols),
         )
-        sqls.append(copy_sql)
+        create_and_copy.append(copy_sql)
         # Capture indexes before the old table is changed. Simple indexes that
         # reference renamed columns are recreated from structured PRAGMA
         # metadata instead of editing their stored CREATE INDEX SQL.
-        index_drop_sqls = []
+        sqls = []
         index_create_sqls = []
         xindexes_by_name = {index.name: index for index in self.xindexes}
         for index in self.indexes:
@@ -3216,15 +3266,9 @@ class Table(Queryable):
                     table_name=quote_identifier(self.name),
                     columns=", ".join(columns_sql),
                 )
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
-            elif keep_table:
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
+            if renamed_index_column is not None or keep_table:
+                sqls.append(f"DROP INDEX IF EXISTS {quote_identifier(index.name)};")
             index_create_sqls.append(index_sql)
-        sqls.extend(index_drop_sqls)
         # Drop (or keep) the old table, then rename the new one into place.
         # Since SQLite 3.25 ALTER TABLE ... RENAME TO rewrites references to
         # the renamed table in every view definition, which fails if a view
@@ -3272,7 +3316,7 @@ class Table(Queryable):
             )
         # Re-add existing indexes
         sqls.extend(index_create_sqls)
-        return sqls
+        return new_table_name, create_and_copy, sqls
 
     def extract(
         self,
@@ -3280,6 +3324,8 @@ class Table(Queryable):
         table: str | None = None,
         fk_column: str | None = None,
         rename: dict[str, str] | None = None,
+        *,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Extract specified columns into a separate table.
@@ -3290,6 +3336,7 @@ class Table(Queryable):
         :param table: Name of table in which the new records should be created
         :param fk_column: Name of the foreign key column to populate in the original table
         :param rename: Dictionary of columns that should be renamed when populating the new table
+        :param before_swap: Called with the original and replacement table names once the lookup table is ready. Raise to roll back the extraction.
         """
         rename = rename or {}
         if isinstance(columns, str):
@@ -3304,6 +3351,9 @@ class Table(Queryable):
             table = table or "_".join(columns)
             lookup_table = self.db.table(table)
             fk_column = fk_column or f"{table}_id"
+            retained_columns = self.columns_dict.keys() - set(columns)
+            if resolve_casing(fk_column, retained_columns) in retained_columns:
+                raise AlterError(f"Column {fk_column} already exists in {self.name}")
             magic_lookup_column = f"{fk_column}_{os.urandom(6).hex()}"
 
             # Populate the lookup table with all of the extracted unique values
@@ -3396,15 +3446,15 @@ class Table(Queryable):
                 else:
                     column_order.append(c.name)
 
-            # Drop the unnecessary columns and rename lookup column
+            # Add the foreign key in the same transform so before_swap sees
+            # the final replacement and we only copy the source table once.
             self.transform(
                 drop=set(columns),
                 rename={magic_lookup_column: fk_column},
                 column_order=column_order,
+                add_foreign_keys=[(magic_lookup_column, table, "id")],
+                before_swap=before_swap,
             )
-
-            # And add the foreign key constraint
-            self.add_foreign_key(fk_column, table, "id")
         return self
 
     def create_index(
@@ -3985,7 +4035,10 @@ class Table(Queryable):
                 WHERE rootpage = 0
                 AND (
                     sql LIKE :like ESCAPE '\\'
-                    OR sql LIKE :like2 ESCAPE '\\'
+                    OR (
+                        sql LIKE :like2 ESCAPE '\\'
+                        AND sql NOT LIKE :not_like2 ESCAPE '\\'
+                    )
                     OR (
                         tbl_name = :table
                         AND sql LIKE '%VIRTUAL TABLE%USING FTS%'
@@ -3995,9 +4048,12 @@ class Table(Queryable):
         escaped_name = (
             self.name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         )
+        # A quote followed by another quote is escaped, not the end of the name.
+        quoted_name = quote_identifier(escaped_name)
         args = {
             "like": f"%VIRTUAL TABLE%USING FTS%content=[{escaped_name}]%",
-            "like2": f'%VIRTUAL TABLE%USING FTS%content="{escaped_name}"%',
+            "like2": f"%VIRTUAL TABLE%USING FTS%content={quoted_name}%",
+            "not_like2": f'%VIRTUAL TABLE%USING FTS%content={quoted_name}"%',
             "table": self.name,
         }
         rows = self.db.execute(sql, args).fetchall()
@@ -4451,14 +4507,20 @@ class Table(Queryable):
             has_extracts = bool(extracts)
             for record in chunk:
                 # Pad short records with None, truncate long ones
-                record = list(record[:num_columns])
-                record += [None] * (num_columns - len(record))
                 if hash_id:
+                    record = list(record[:num_columns])
+                    record += [None] * (num_columns - len(record))
                     record.insert(
                         0,
                         hash_record(dict(zip(record_columns, record)), hash_id_columns),
                     )
-                record_values = [jsonify_if_needed(v) for v in record]
+                    record_values = [jsonify_if_needed(v) for v in record]
+                elif (record_len := len(record)) < num_columns:
+                    record_values = [jsonify_if_needed(v) for v in record] + [None] * (
+                        num_columns - record_len
+                    )
+                else:
+                    record_values = [jsonify_if_needed(v) for v in record[:num_columns]]
                 # Only process extracts if there are any
                 if has_extracts:
                     for i, key in enumerate(all_columns):
@@ -4878,6 +4940,8 @@ class Table(Queryable):
         columns = self.value_or_default("columns", columns)
         strict = self.value_or_default("strict", strict)
 
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         if hash_id_columns and hash_id is None:
             hash_id = "id"
 
@@ -5095,10 +5159,12 @@ class Table(Queryable):
                     # row when we can identify it from the record's primary key
                     # values, rather than leaving them stale or unset.
                     if list_mode:
-                        values = list(cast(Sequence[Any], first_record))
+                        values = cast(Sequence[Any], first_record)
                         if hash_id:
                             # Pad a short record with None, as when it was inserted
-                            values += [None] * (len(column_names) - len(values))
+                            padded = list(values)
+                            padded += [None] * (len(column_names) - len(padded))
+                            values = padded
                         first_record_dict = dict(zip(column_names, values))
                     else:
                         first_record_dict = cast(dict[str, Any], first_record)
