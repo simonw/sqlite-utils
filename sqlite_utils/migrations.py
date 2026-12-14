@@ -609,6 +609,15 @@ def indent_block(text: str, prefix: str = "    ") -> list[str]:
     ]
 
 
+def _check_statements(statements: Sequence[str]) -> None:
+    """Reject a single string, which would otherwise be read as its characters."""
+    if isinstance(statements, str):
+        raise TypeError(
+            "statements must be a sequence of statements, not a single string - "
+            "pass it in a list, for example ['db[\"table\"].create({...})']"
+        )
+
+
 def function_name_for(name: str) -> str:
     "A valid Python function name for a migration name"
     if name.isidentifier() and not keyword.iskeyword(name):
@@ -833,6 +842,7 @@ class MigrationsFile:
         """
         if not name:
             raise ValueError("Migration name cannot be empty")
+        _check_statements(statements)
         self._ensure_set(migration_set)
         self._ensure_imports(imports)
         parsed = self._parse()
@@ -907,6 +917,7 @@ class MigrationsFile:
           migration in the set has this name
         :return: The name of the migration that was appended to
         """
+        _check_statements(statements)
         parsed = self._parse()
         chosen = self._choose_set(parsed, migration_set)
         in_set = [m for m in parsed.migrations if m.set_variable == chosen.variable]

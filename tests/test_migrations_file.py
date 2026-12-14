@@ -369,3 +369,26 @@ def test_migration_source(tmp_path):
     assert file.migration_source("create_table").startswith(
         "@migrations()\ndef create_table(db):\n"
     )
+
+
+@pytest.mark.parametrize(
+    "statements",
+    (
+        'db.table("creatures").create({"id": "INTEGER"})',
+        "pass",
+        "",
+    ),
+)
+def test_add_migration_rejects_a_single_string(tmp_path, statements):
+    file = MigrationsFile(tmp_path / "migrations.py")
+    with pytest.raises(TypeError, match="statements must be a sequence of statements"):
+        file.add_migration("one", statements, migration_set="creatures")
+    assert not (tmp_path / "migrations.py").exists()
+
+
+def test_append_to_last_rejects_a_single_string(tmp_path):
+    path = _write(tmp_path, EXISTING)
+    file = MigrationsFile(path)
+    with pytest.raises(TypeError, match="statements must be a sequence of statements"):
+        file.append_to_last('db.table("creatures").add_column("weight", "float")')
+    assert path.read_text() == EXISTING
