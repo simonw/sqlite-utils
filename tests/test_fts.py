@@ -98,6 +98,32 @@ def test_enable_fts_escape_table_names(fresh_db):
     assert [] == list(table.search("bar"))
 
 
+@pytest.mark.parametrize(
+    "table_name", ["original", "Original", "ORIGINAL", "documents"]
+)
+@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
+def test_search_cte_avoids_case_insensitive_table_name(
+    fresh_db, fts_version, table_name
+):
+    table = fresh_db[table_name]
+    table.insert_all(search_records)
+    table.enable_fts(["text", "country"], fts_version=fts_version)
+    rows = list(
+        table.search(
+            "tanuki",
+            columns=["text"],
+            where="country = :country",
+            where_args={"country": "Japan"},
+            include_rank=True,
+        )
+    )
+    assert len(rows) == 1
+    assert rows[0]["text"] == "tanuki are running tricksters"
+    assert isinstance(rows[0]["rank"], (int, float))
+    sql = table.search_sql(columns=iter(["country"]), limit=1)
+    assert fresh_db.execute(sql, {"query": "tanuki"}).fetchall() == [("Japan",)]
+
+
 def test_search_duplicate_columns_are_deduped(fresh_db):
     # https://github.com/simonw/sqlite-utils/issues/624
     table = fresh_db.table("t")
