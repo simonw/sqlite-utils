@@ -458,6 +458,50 @@ def test_transform_drop_foreign_keys(fresh_db, use_pragma_foreign_keys):
         assert fresh_db.conn.execute("PRAGMA foreign_keys").fetchone()[0]
 
 
+@pytest.mark.parametrize("keep_table", [None, "backup"])
+def test_transform_before_swap(fresh_db, keep_table):
+    people = fresh_db.table('my "people"')
+    person = {"id": 1, "first": "Cleo", "last": "Smith"}
+    people.insert(person, pk="id")
+    calls = []
+
+    def combine_names(original, replacement):
+        calls.append(original)
+        old = fresh_db.table(original).get(1)
+        new = fresh_db.table(replacement)
+        assert new.get(1) == {"id": 1, "name": "Cleo"}
+        new.update(1, {"name": old["first"] + " " + old["last"]})
+
+    people.transform(
+        rename={"first": "name"},
+        drop={"last"},
+        keep_table=keep_table,
+        before_swap=combine_names,
+    )
+    assert calls == [people.name]
+    assert people.get(1) == {"id": 1, "name": "Cleo Smith"}
+    if keep_table:
+        assert fresh_db.table(keep_table).get(1) == person
+
+
+def test_transform_before_swap_rollback(fresh_db):
+    fresh_db.execute("PRAGMA foreign_keys=ON")
+    dogs = fresh_db.table("dogs").insert({"id": 1, "age": "05"}, pk="id")
+    schema = dogs.schema
+
+    def reject(original, replacement):
+        assert fresh_db.table(replacement).get(1)["age"] == 5
+        fresh_db.table("audit").insert({"table_name": original})
+        raise ValueError("Lost leading zero")
+
+    with pytest.raises(ValueError, match="Lost leading zero"):
+        dogs.transform(types={"age": int}, before_swap=reject)
+    assert fresh_db.table_names() == ["dogs"]
+    assert dogs.schema == schema
+    assert dogs.get(1)["age"] == "05"
+    assert fresh_db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
 def test_transform_verify_foreign_keys(fresh_db):
     fresh_db.conn.execute("PRAGMA foreign_keys=ON")
     fresh_db.table("authors").insert({"id": 3, "name": "Tina"}, pk="id")
