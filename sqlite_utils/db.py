@@ -2663,10 +2663,23 @@ class Table(Queryable):
                 )
             )
             columns = [column.name for column in self.columns]
-            if not parse_without_rowid(self.schema) and "rowid" not in {
-                c.lower() for c in columns
-            }:
-                columns.insert(0, "rowid")
+            if not parse_without_rowid(self.schema):
+                # Copy the intrinsic rowid through the first alias that no
+                # declared column shadows. table_xinfo also lists generated
+                # columns, which shadow an alias but cannot be written to.
+                # SQLite before 3.26 has no table_xinfo (it returns no rows),
+                # so start from the table_info columns.
+                declared = {c.lower() for c in columns}
+                declared.update(
+                    row[1].lower()
+                    for row in self.db.execute(
+                        f"PRAGMA table_xinfo({quote_identifier(self.name)})"
+                    )
+                )
+                for alias in ("rowid", "_rowid_", "oid"):
+                    if alias not in declared:
+                        columns.insert(0, alias)
+                        break
             columns_sql = ", ".join(quote_identifier(c) for c in columns)
             self.db.execute(
                 f"INSERT INTO {quote_identifier(new_name)} ({columns_sql}) "

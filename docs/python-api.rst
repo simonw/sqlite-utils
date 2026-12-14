@@ -1060,7 +1060,7 @@ The ``table.duplicate()`` method creates a copy of the table, copying both the t
 
 The new ``authors_copy`` table will now contain a duplicate copy of the data from ``authors``.
 
-The new table is created from the original table's ``CREATE TABLE`` statement with only the table name changed, so it keeps the same column types, primary key, ``NOT NULL``, ``UNIQUE``, ``CHECK`` and ``DEFAULT`` constraints, foreign keys, ``STRICT`` and ``WITHOUT ROWID`` options. Those constraints are enforced on the copy. Row ``rowid`` values and the ``AUTOINCREMENT`` counter are preserved too.
+The new table is created from the original table's ``CREATE TABLE`` statement with only the table name changed, so it keeps the same column types, primary key, ``NOT NULL``, ``UNIQUE``, ``CHECK`` and ``DEFAULT`` constraints, foreign keys, ``STRICT`` and ``WITHOUT ROWID`` options. Those constraints are enforced on the copy. Row ``rowid`` values and the ``AUTOINCREMENT`` counter are preserved too. The one exception is a table whose own columns are named ``rowid``, ``_rowid_`` and ``oid`` and which has no ``INTEGER PRIMARY KEY`` column: SQLite gives no way to read its rowids, so the copy numbers its rows from 1.
 
 A few parts of the schema are adjusted for the new table name:
 

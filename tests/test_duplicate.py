@@ -91,6 +91,39 @@ def test_duplicate_preserves_rowids(fresh_db):
     ]
 
 
+@pytest.mark.parametrize(
+    "columns",
+    ("rowid TEXT", "rowid TEXT, _rowid_ TEXT", '"ROWID" TEXT, "_Rowid_" TEXT'),
+)
+def test_duplicate_preserves_rowids_when_aliases_are_shadowed(fresh_db, columns):
+    fresh_db.execute(f"CREATE TABLE t ({columns}, v TEXT)")
+    fresh_db.execute("INSERT INTO t (oid, v) VALUES (10, 'a'), (30, 'b')")
+
+    fresh_db.table("t").duplicate("t_copy")
+
+    assert fresh_db.execute("SELECT oid, v FROM t_copy").fetchall() == [
+        (10, "a"),
+        (30, "b"),
+    ]
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < (3, 31, 0),
+    reason="Generated columns need SQLite 3.31",
+)
+@pytest.mark.parametrize("kind", ("VIRTUAL", "STORED"))
+def test_duplicate_generated_column_named_rowid(fresh_db, kind):
+    fresh_db.execute(f"CREATE TABLE t (v INTEGER, rowid AS (v * 2) {kind})")
+    fresh_db.execute("INSERT INTO t (_rowid_, v) VALUES (10, 1), (30, 2)")
+
+    fresh_db.table("t").duplicate("t_copy")
+
+    assert fresh_db.execute("SELECT _rowid_, v, rowid FROM t_copy").fetchall() == [
+        (10, 1, 2),
+        (30, 2, 4),
+    ]
+
+
 def test_duplicate_without_rowid(fresh_db):
     fresh_db.execute("CREATE TABLE tags (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID")
     fresh_db.table("tags").insert({"k": "a", "v": "one"})
