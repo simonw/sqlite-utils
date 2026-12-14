@@ -1570,6 +1570,37 @@ The following command will insert that data and add an ``is_good`` column set to
 
 The ``--convert`` option also works with the ``--csv``, ``--tsv`` and ``--nl`` insert options.
 
+For example, given a CSV file called ``parking.csv`` where ``stands_known``
+indicates whether ``no_stands`` is known:
+
+.. code-block:: text
+
+    no_stands,stands_known
+    8,Y
+    0,Y
+    0,N
+
+You can use ``--convert`` to keep a known zero as ``0`` and store ``NULL`` when
+the value is not known:
+
+.. code-block:: bash
+
+    sqlite-utils insert parking.db parking parking.csv --csv \
+        --convert 'row["known_stands"] = int(row["no_stands"]) if row["stands_known"] == "Y" else None'
+
+The conversion leaves the original columns in place and adds
+``known_stands``. Querying the result:
+
+.. code-block:: bash
+
+    sqlite-utils parking.db "select no_stands, stands_known, known_stands from parking"
+
+.. code-block:: json
+
+    [{"no_stands": 8, "stands_known": "Y", "known_stands": 8},
+     {"no_stands": 0, "stands_known": "Y", "known_stands": 0},
+     {"no_stands": 0, "stands_known": "N", "known_stands": null}]
+
 As with ``sqlite-utils convert`` you can use ``--import`` to import additional Python modules, see :ref:`cli_convert_import` for details.
 
 You can also pass code that runs some initialization steps and defines a ``convert(value)`` function, see :ref:`cli_convert_complex`.
