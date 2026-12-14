@@ -2033,9 +2033,11 @@ To achieve this, the SQL produced by ``transform_sql()`` turns on ``PRAGMA legac
 .. _python_api_before_swap:
 
 Inspecting or modifying the replacement table
-----------------------------------------------
+---------------------------------------------
 
-Pass a function as ``before_swap=`` to run it once between steps 3 and 4, when both tables contain data. It receives two strings, the original table name and the temporary name of the replacement table. You can pass these names directly to ``db.table()``.
+Pass a function as ``before_swap=`` to ``table.transform()``. It runs once, after sqlite-utils has copied all rows into the replacement table and before it drops the original table or renames it with ``keep_table=``.
+
+The function receives the original table name as its first argument and the temporary name of the replacement table as its second. Both are strings you can pass directly to ``db.table()``.
 
 For example, you can combine two columns into one by reading a column that would otherwise be dropped.
 
@@ -2053,7 +2055,7 @@ For example, you can combine two columns into one by reading a column that would
         before_swap=combine_names,
     )
 
-The callback runs inside the transaction, before the original table is dropped or renamed with ``keep_table=`` and before indexes are recreated on the replacement. Use the same database connection and leave transaction handling to sqlite-utils.
+The callback runs inside the transaction, before sqlite-utils recreates the indexes on the replacement table.
 
 To cancel the transformation, raise an exception. This rolls back the transformation and any writes the callback made on that connection, then propagates the exception to the caller. The callback's return value is ignored.
 
