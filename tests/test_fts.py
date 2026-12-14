@@ -178,8 +178,9 @@ def test_search_where_args_disallows_query(fresh_db):
     )
 
 
-def test_search_include_rank(fresh_db):
-    table = fresh_db.table("t")
+@pytest.mark.parametrize("table_name", ["t", 'has"quote'])
+def test_search_include_rank(fresh_db, table_name):
+    table = fresh_db.table(table_name)
     table.insert_all(search_records)
     table.enable_fts(["text", "country"], fts_version="FTS5")
     results = list(table.search("are", include_rank=True))
@@ -202,6 +203,7 @@ def test_search_include_rank(fresh_db):
     assert isinstance(results[0]["rank"], float)
     assert isinstance(results[1]["rank"], float)
     assert results[0]["rank"] < results[1]["rank"]
+    assert [r["rowid"] for r in table.search("are", order_by="rowid desc")] == [2, 1]
 
 
 def test_enable_fts_table_names_containing_spaces(fresh_db):
@@ -344,13 +346,7 @@ def test_enable_fts_with_triggers(fresh_db):
 
 @pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
 def test_fts_triggers_keep_updates_and_deletes_in_sync(fresh_db, fts_version):
-    table_name = "notes '100%'"
-    if fts_version == "FTS5" and fresh_db.sqlite_version < (3, 30, 0):
-        # SQLite before 3.30.0 does not quote the table name when it builds the
-        # query for "order by rank", so FTS5 search fails with a syntax
-        # error for any table name that needs quoting
-        table_name = "notes"
-    table = fresh_db.table(table_name)
+    table = fresh_db.table("notes '100%'")
     table.insert({"id": 1, "text": "alpha", "country": "Japan"}, pk="id")
     table.enable_fts(["text", "country"], fts_version=fts_version, create_triggers=True)
 

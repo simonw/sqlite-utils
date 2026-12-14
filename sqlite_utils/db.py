@@ -4129,6 +4129,14 @@ class Table(Queryable):
         """).strip()
         if virtual_table_using == "FTS5":
             rank_implementation = f"{fts_table_quoted}.rank"
+            if (
+                not order_by
+                and sqlite3.sqlite_version_info < (3, 30, 0)
+                and not fts_table.isidentifier()
+            ):
+                # Older FTS5 builds its ORDER BY rank query with an unquoted
+                # table name. Unary + lets SQLite sort the same ranks instead.
+                order_by = f"+{rank_implementation}"
         else:
             self.db.register_fts4_bm25()
             rank_implementation = f"rank_bm25(matchinfo({fts_table_quoted}, 'pcnalx'))"
