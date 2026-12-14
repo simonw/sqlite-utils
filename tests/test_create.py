@@ -152,6 +152,10 @@ def test_create_table_with_not_null(fresh_db):
             {"memoryview": memoryview(b"hello")},
             [{"name": "memoryview", "type": "BLOB"}],
         ),
+        (
+            {"bytearr": bytearray(b"hello")},
+            [{"name": "bytearr", "type": "BLOB"}],
+        ),
         ({"uuid": uuid.uuid4()}, [{"name": "uuid", "type": "TEXT"}]),
         ({"foo[bar]": 1}, [{"name": "foo[bar]", "type": "INTEGER"}]),
         (
@@ -922,6 +926,14 @@ def test_insert_uuid(fresh_db):
 
 def test_insert_memoryview(fresh_db):
     fresh_db.table("test").insert({"data": memoryview(b"hello")})
+    row = next(iter(fresh_db.table("test").rows))
+    assert {"data"} == row.keys()
+    assert isinstance(row["data"], bytes)
+    assert row["data"] == b"hello"
+
+
+def test_insert_bytearray(fresh_db):
+    fresh_db.table("test").insert({"data": bytearray(b"hello")})
     row = next(iter(fresh_db.table("test").rows))
     assert {"data"} == row.keys()
     assert isinstance(row["data"], bytes)
