@@ -585,13 +585,19 @@ def _echo_schema_after(prev_schema, post_schema):
 
 
 def _check_stop_before(db, migration_sets, stop_before):
-    "Every --stop-before value must match at least one known migration"
+    """
+    Validate --stop-before values across all migration sets upfront: every
+    value must match at least one known migration, and none may target an
+    already-applied migration.
+    """
     if not stop_before:
         return
     known_names = set()
+    applied_by_set = []
     for migration_set in migration_sets:
-        names = {m.name for m in migration_set.pending(db)}
-        names.update(m.name for m in migration_set.applied(db))
+        applied_names = {m.name for m in migration_set.applied(db)}
+        applied_by_set.append((migration_set.name, applied_names))
+        names = {m.name for m in migration_set.pending(db)} | applied_names
         known_names.update(names)
         known_names.update(f"{migration_set.name}:{name}" for name in names)
     unknown = [value for value in stop_before if value not in known_names]
@@ -599,6 +605,18 @@ def _check_stop_before(db, migration_sets, stop_before):
         raise click.ClickException(
             "--stop-before did not match any migrations: {}".format(", ".join(unknown))
         )
+    for set_name, applied_names in applied_by_set:
+        matches = _stop_before_for_migration_set(stop_before, set_name)
+        already_applied = set(matches).intersection(applied_names)
+        if already_applied:
+            raise click.ClickException(
+                "Cannot stop before migration{} {} in set '{}' - already "
+                "been applied".format(
+                    "s" if len(already_applied) > 1 else "",
+                    ", ".join(sorted(already_applied)),
+                    set_name,
+                )
+            )
 
 
 def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
