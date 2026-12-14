@@ -2758,6 +2758,7 @@ class Table(Queryable):
                     )
                 )
         defer_foreign_keys_was_on = False
+        legacy_alter_table = self.db.execute("PRAGMA legacy_alter_table").fetchone()
         try:
             if should_disable_foreign_keys:
                 self.db.execute("PRAGMA foreign_keys=0;")
@@ -2781,6 +2782,11 @@ class Table(Queryable):
                     ).fetchall()
                     if foreign_key_violations:
                         raise sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+        except BaseException:
+            # Rolling back the schema does not restore this connection setting.
+            if legacy_alter_table is not None:
+                self.db.execute(f"PRAGMA legacy_alter_table={legacy_alter_table[0]};")
+            raise
         finally:
             if should_defer_foreign_keys and not defer_foreign_keys_was_on:
                 self.db.execute("PRAGMA defer_foreign_keys=OFF;")
