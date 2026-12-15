@@ -1822,6 +1822,9 @@ The full list of column definitions you can use is as follows:
     The permission bits of the file, as an integer - you may want to convert this to octal
 ``content``
     The binary file contents, which will be stored as a BLOB
+``content_sqlar``
+    File bytes compressed with zlib only when this reduces their size, following the SQLite archive convention.
+    Include ``-c size`` to keep the original byte count. Equal sizes indicate uncompressed content.
 ``content_text``
     The text file contents, which will be stored as TEXT
 ``mtime``
@@ -1851,7 +1854,15 @@ You can insert data piped from standard input like this:
 
 The ``-`` argument indicates data should be read from standard input. The string passed using the ``--name`` option will be used for the file name and path values.
 
-When inserting data from standard input only the following column definitions are supported: ``name``, ``path``, ``content``, ``content_text``, ``sha256``, ``md5`` and ``size``.
+To store files using the `SQLite archive <https://sqlite.org/sqlar.html>`__ column layout:
+
+.. code-block:: bash
+
+    sqlite-utils insert-files archive.db sqlar docs/ -c name:path -c mode -c mtime:mtime_int -c sz:size -c data:content_sqlar --pk name
+
+This stores regular files and omits directory entries.
+
+When inserting data from standard input only the following column definitions are supported: ``name``, ``path``, ``content``, ``content_sqlar``, ``content_text``, ``sha256``, ``md5`` and ``size``.
 
 .. _cli_convert:
 
