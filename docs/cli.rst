@@ -1473,6 +1473,18 @@ To import them as ``NULL`` values instead, use the ``--empty-null`` option:
 
     sqlite-utils insert creatures.db creatures creatures.csv --csv --empty-null
 
+If some CSV or TSV records have more fields than the header, use
+``--extras-key`` to keep those fields in a separate JSON array column:
+
+.. code-block:: bash
+
+    sqlite-utils insert creatures.db creatures creatures.csv --csv --extras-key rest
+
+Rows with no extra fields get ``[]``. The column name must be new.
+You can also pass ``--ignore-extras`` to explicitly request the default
+behavior of discarding surplus fields. Both options work with
+``insert``, ``upsert`` and ``bulk``.
+
 .. _cli_insert_csv_tsv_delimiter:
 
 Alternative delimiters and quote characters

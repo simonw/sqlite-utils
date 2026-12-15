@@ -1018,3 +1018,89 @@ def test_insert_code_file_not_found(tmpdir):
     )
     assert result.exit_code == 1
     assert "File not found: missing.py" in result.output
+
+
+@pytest.mark.parametrize("command", ["insert", "upsert"])
+@pytest.mark.parametrize("fmt,sep", [("--csv", ","), ("--tsv", "\t")])
+def test_extras_key(tmp_path, command, fmt, sep):
+    path = str(tmp_path / "test.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            command,
+            path,
+            "items",
+            "-",
+            fmt,
+            "--pk",
+            "id",
+            "--batch-size",
+            "1",
+            "--empty-null",
+            "--extras-key",
+            "rest",
+        ],
+        input="id,name\n1,first\n2,second,,Łódź\n".replace(",", sep),
+    )
+    assert result.exit_code == 0, result.output
+    with Database(path) as db:
+        rows = list(db.table("items").rows)
+    assert [json.loads(row["rest"]) for row in rows] == [[], [None, "Łódź"]]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--csv", "--extras-key", "ID"],
+        ["--csv", "--extras-key", "rest", "--ignore-extras"],
+        ["--extras-key", "rest"],
+    ],
+)
+def test_invalid_extras_key(tmp_path, args):
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert",
+            str(tmp_path / "items.db"),
+            "items",
+            "-",
+            *args,
+        ],
+        input="id\n1,2\n",
+    )
+    assert result.exit_code == 1
+    assert "--extras-key" in result.output
+
+
+def test_bulk_extras_key(tmp_path):
+    path = str(tmp_path / "test.db")
+    with Database(path) as db:
+        db.execute("create table items (extras text)")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "bulk",
+            path,
+            "insert into items values (:rest)",
+            "-",
+            "--csv",
+            "--extras-key",
+            "rest",
+        ],
+        input='id\n1,"two,three"\n',
+    )
+    assert result.exit_code == 0, result.output
+    with Database(path) as db:
+        assert json.loads(next(db.table("items").rows)["extras"]) == ["two,three"]
+
+
+def test_ignore_extras(tmp_path):
+    path = str(tmp_path / "test.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", path, "items", "-", "--csv", "--ignore-extras"],
+        input="id\n1,2\n",
+    )
+    assert result.exit_code == 0, result.output
+    with Database(path) as db:
+        assert list(db.table("items").rows) == [{"id": 1}]
