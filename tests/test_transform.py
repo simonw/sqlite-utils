@@ -978,6 +978,23 @@ def test_transform_indexes(fresh_db, indexes, transform_params):
         )
 
 
+def test_transform_preserves_triggers(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/611
+    fresh_db.executescript(
+        """
+        create table t (id integer primary key, name text);
+        create table log (msg text);
+        create trigger t_log after insert on t begin
+            insert into log (msg) values (new.name);
+        end;
+        """
+    )
+    fresh_db["t"].transform(types={"name": int})
+    assert list(fresh_db.triggers_dict) == ["t_log"]
+    fresh_db["t"].insert({"id": 1, "name": 5})
+    assert list(fresh_db["log"].rows) == [{"msg": "5"}]
+
+
 def test_transform_retains_indexes_with_foreign_keys(fresh_db):
     dogs = fresh_db.table("dogs")
     owners = fresh_db.table("owners")

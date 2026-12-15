@@ -1805,6 +1805,8 @@ The ``.transform()`` method takes a number of parameters, all of which are optio
 
 As a bonus, calling ``.transform()`` will reformat the schema for the table that is stored in SQLite to make it more readable. This works even if you call it without any arguments.
 
+Indexes and triggers on the table are preserved: they are dropped along with the old table and recreated against the new one. When you pass ``keep_table=`` they stay attached to the preserved table instead.
+
 To keep the original table around instead of dropping it, pass the ``keep_table=`` option and specify the name of the table you would like it to be renamed to:
 
 .. code-block:: python
