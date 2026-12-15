@@ -61,6 +61,37 @@ def test_tables(db_path):
     assert '[{"table": "Gosh"},\n {"table": "Gosh2"}]' == result.output.strip()
 
 
+def test_cli_accepts_read_only_sqlite_uri(tmp_path):
+    db_path = tmp_path / "dogs.db"
+    with Database(db_path) as db:
+        db["dogs"].insert({"name": "Cleo"})
+    uri = f"{db_path.as_uri()}?mode=ro"
+
+    tables_result = CliRunner().invoke(
+        cli.cli,
+        ["tables", uri],
+        catch_exceptions=False,
+    )
+    assert tables_result.exit_code == 0
+    assert tables_result.output.strip() == '[{"table": "dogs"}]'
+
+    result = CliRunner().invoke(
+        cli.cli,
+        ["query", uri, "select name from dogs", "--raw"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    assert result.output == "Cleo"
+
+    write_result = CliRunner().invoke(
+        cli.cli,
+        ["query", uri, "insert into dogs values ('Pancakes')"],
+    )
+    assert write_result.exit_code == 1
+    assert "attempt to write a readonly database" in write_result.output
+
+
 def test_views(db_path):
     Database(db_path).create_view("hello", "select sqlite_version()")
     result = CliRunner().invoke(cli.cli, ["views", db_path, "--table", "--schema"])

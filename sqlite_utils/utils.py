@@ -64,6 +64,22 @@ class ANY:
     """Marker type for an SQLite ``ANY`` column."""
 
 
+def is_sqlite_uri(value: object) -> bool:
+    "Return True if a value is a SQLite URI filename"
+    return isinstance(value, str) and value[:5].lower() == "file:"
+
+
+class DatabasePath(click.Path):
+    """
+    A Click path type that passes SQLite URI filenames through unchanged.
+    """
+
+    def convert(self, value, param, ctx):
+        if is_sqlite_uri(value):
+            return value
+        return super().convert(value, param, ctx)
+
+
 class _CloseableIterator(Iterator[Row]):
     """Iterator wrapper that closes a file when iteration is complete."""
 

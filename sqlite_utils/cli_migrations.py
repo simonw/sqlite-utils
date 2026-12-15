@@ -26,7 +26,7 @@ from sqlite_utils.migrations import (
     schema_migration_source,
 )
 from sqlite_utils.recording import Call
-from sqlite_utils.utils import _register_db_for_cleanup
+from sqlite_utils.utils import DatabasePath, _register_db_for_cleanup
 
 
 @dataclass
@@ -690,7 +690,7 @@ def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
 )
 @click.option(
     "--from-schema",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     help="Create a migration that recreates the schema of this database",
 )
 @click.option(
