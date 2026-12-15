@@ -971,6 +971,12 @@ def reset_counts(path, load_extension):
 
 _import_options = (
     click.option(
+        "--column-name",
+        "column_names",
+        multiple=True,
+        help="Name a headerless CSV or TSV column, in order. Repeat for each column.",
+    ),
+    click.option(
         "--flatten",
         is_flag=True,
         help='Flatten nested JSON objects, so {"a": {"b": 1}} becomes {"a_b": 1}',
@@ -1132,6 +1138,7 @@ def insert_upsert_implementation(
     bulk_sql=None,
     functions=None,
     strict=False,
+    column_names=(),
     code=None,
 ):
     db = sqlite_utils.Database(path)
@@ -1230,6 +1237,7 @@ def insert_upsert_implementation(
                 text,
                 convert,
                 sniff,
+                column_names,
                 no_headers,
                 delimiter,
                 quotechar,
@@ -1247,6 +1255,12 @@ def insert_upsert_implementation(
             "Provide either a FILE argument or --code to specify rows to insert"
         )
 
+    if column_names:
+        no_headers = True
+        if not all(column_names) or len({name.lower() for name in column_names}) != len(
+            column_names
+        ):
+            raise click.ClickException("Column names must be non-empty and unique")
     if (delimiter or quotechar or sniff or no_headers) and not tsv:
         csv = True
     if (nl + csv + tsv) >= 2:
@@ -1293,7 +1307,13 @@ def insert_upsert_implementation(
             reader = csv_std.reader(decoded, **csv_reader_args)
             first_row = next(reader)
             if no_headers:
-                headers = [f"untitled_{i + 1}" for i in range(len(first_row))]
+                if column_names and len(column_names) != len(first_row):
+                    raise click.ClickException(
+                        f"Received {len(column_names)} column names for {len(first_row)} fields"
+                    )
+                headers = list(column_names) or [
+                    f"untitled_{i + 1}" for i in range(len(first_row))
+                ]
                 reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
@@ -1420,6 +1440,7 @@ def insert(
     delimiter,
     quotechar,
     sniff,
+    column_names,
     no_headers,
     encoding,
     batch_size,
@@ -1517,6 +1538,7 @@ def insert(
             encoding,
             batch_size,
             stop_after,
+            column_names=column_names,
             alter=alter,
             upsert=False,
             ignore=ignore,
@@ -1558,6 +1580,7 @@ def upsert(
     delimiter,
     quotechar,
     sniff,
+    column_names,
     no_headers,
     encoding,
     alter,
@@ -1610,6 +1633,7 @@ def upsert(
             encoding,
             batch_size,
             stop_after,
+            column_names=column_names,
             alter=alter,
             upsert=True,
             not_null=not_null,
@@ -1656,6 +1680,7 @@ def bulk(
     delimiter,
     quotechar,
     sniff,
+    column_names,
     no_headers,
     encoding,
     load_extension,
@@ -1693,6 +1718,7 @@ def bulk(
             sniff=sniff,
             no_headers=no_headers,
             encoding=encoding,
+            column_names=column_names,
             batch_size=batch_size,
             stop_after=None,
             alter=False,

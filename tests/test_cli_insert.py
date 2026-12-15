@@ -1018,3 +1018,47 @@ def test_insert_code_file_not_found(tmpdir):
     )
     assert result.exit_code == 1
     assert "File not found: missing.py" in result.output
+
+
+@pytest.mark.parametrize("command", ["insert", "upsert"])
+@pytest.mark.parametrize(
+    "options,sep", [([], ","), (["--tsv"], "\t"), (["--delimiter", ";"], ";")]
+)
+def test_column_names(tmp_path, command, options, sep):
+    path = str(tmp_path / "dogs.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            command,
+            path,
+            "dogs",
+            "-",
+            "--pk",
+            "dog,name",
+            "--column-name",
+            "dog,name",
+            "--column-name",
+            "age",
+            *options,
+        ],
+        input=f"Cleo{sep}4\nLila{sep}6\n",
+    )
+    assert result.exit_code == 0, result.output
+    with Database(path) as db:
+        assert list(db.table("dogs").rows) == [
+            {"dog,name": "Cleo", "age": 4},
+            {"dog,name": "Lila", "age": 6},
+        ]
+
+
+@pytest.mark.parametrize("names", [["id"], ["id", "ID"], ["id", ""], ["a", "b", "c"]])
+def test_invalid_column_names(tmp_path, names):
+    path = str(tmp_path / "dogs.db")
+    args = [arg for name in names for arg in ("--column-name", name)]
+    result = CliRunner().invoke(
+        cli.cli, ["insert", path, "dogs", "-", *args], input="Cleo,4"
+    )
+    assert result.exit_code == 1
+    assert "column names" in result.output.lower()
+    with Database(path) as db:
+        assert not db.table("dogs").exists()

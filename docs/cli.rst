@@ -1509,6 +1509,15 @@ CSV files without a header row
 
 The first row of any CSV or TSV file is expected to contain the names of the columns in that file.
 
+To supply your own names, repeat ``--column-name`` once per field in order.
+This implies ``--no-headers``, so the first row is imported as data.
+Names must be unique and match the number of fields in the first record.
+
+.. code-block:: bash
+
+    sqlite-utils insert dogs.db dogs dogs.csv --column-name name --column-name age
+    sqlite-utils upsert dogs.db dogs dogs.tsv --tsv --pk name --column-name name --column-name age
+
 If your file does not include this row, you can use the ``--no-headers`` option to specify that the tool should not use that fist row as headers.
 
 If you do this, the table will be created with column names called ``untitled_1`` and ``untitled_2`` and so on. You can then rename them using the ``sqlite-utils transform ... --rename`` command, see :ref:`cli_transform_table`.
