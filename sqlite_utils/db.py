@@ -49,6 +49,7 @@ from .utils import (
     dedupe_keys,
     find_spatialite,
     hash_record,
+    is_sqlite_uri,
     progressbar,
     sqlite3,
     suggest_column_types,
@@ -548,8 +549,8 @@ class Database:
         # Create an in-memory database:
         dB = Database(memory=True)
 
-    :param filename_or_conn: String path to a file, or a ``pathlib.Path`` object, or a
-      ``sqlite3`` connection
+    :param filename_or_conn: String path to a file, SQLite URI filename, or a
+      ``pathlib.Path`` object, or a ``sqlite3`` connection
     :param memory: set to ``True`` to create an in-memory database
     :param memory_name: creates a named in-memory database that can be shared across multiple connections
     :param recreate: set to ``True`` to delete and recreate a file database (**dangerous**)
@@ -610,7 +611,9 @@ class Database:
                     # https://github.com/simonw/sqlite-utils/issues/503
                     self.conn = sqlite3.connect(":memory:")
                     raise
-            self.conn = sqlite3.connect(str(filename_or_conn))
+            self.conn = sqlite3.connect(
+                str(filename_or_conn), uri=is_sqlite_uri(filename_or_conn)
+            )
         else:
             if recreate:
                 raise ValueError("recreate cannot be used with connections, only paths")

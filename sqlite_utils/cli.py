@@ -38,6 +38,7 @@ from sqlite_utils.recording import migration_name as _migration_name
 from sqlite_utils.utils import maximize_csv_field_size_limit
 
 from .utils import (
+    DatabasePath,
     Format,
     OperationalError,
     TypeTracker,
@@ -157,7 +158,7 @@ def _ensure_path_exists(path):
     "The exists=True check for a PATH argument, for commands that support --record"
     ctx = click.get_current_context()
     param = next(p for p in ctx.command.params if p.name == "path")
-    click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False).convert(
+    DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False).convert(
         path, param, ctx
     )
 
@@ -176,7 +177,7 @@ def cli():
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.option(
@@ -282,7 +283,7 @@ def tables(
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.option(
@@ -350,7 +351,7 @@ def views(
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("tables", nargs=-1)
@@ -379,7 +380,7 @@ def optimize(path, tables, no_vacuum, load_extension):
 @cli.command(name="rebuild-fts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("tables", nargs=-1)
@@ -405,7 +406,7 @@ def rebuild_fts(path, tables, load_extension):
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("names", nargs=-1)
@@ -432,7 +433,7 @@ def analyze(path, names):
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 def vacuum(path):
@@ -451,7 +452,7 @@ def vacuum(path):
 @cli.command()
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @load_extension_option
@@ -578,7 +579,7 @@ def add_column(
 @cli.command(name="add-foreign-key")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -615,7 +616,7 @@ def add_foreign_key(
 @cli.command(name="add-foreign-keys")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("foreign_key", nargs=-1)
@@ -650,7 +651,7 @@ def add_foreign_keys(path, foreign_key, load_extension):
 @cli.command(name="index-foreign-keys")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @load_extension_option
@@ -746,7 +747,7 @@ def create_index(
 @cli.command(name="drop-index")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -774,7 +775,7 @@ def drop_index(path, table, index, ignore, load_extension):
 @cli.command(name="enable-fts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -829,7 +830,7 @@ def enable_fts(
 @cli.command(name="populate-fts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -852,7 +853,7 @@ def populate_fts(path, table, column, load_extension):
 @cli.command(name="disable-fts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -875,7 +876,7 @@ def disable_fts(path, table, load_extension):
 @click.argument(
     "path",
     nargs=-1,
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @load_extension_option
@@ -898,7 +899,7 @@ def enable_wal(path, load_extension):
 @click.argument(
     "path",
     nargs=-1,
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @load_extension_option
@@ -920,7 +921,7 @@ def disable_wal(path, load_extension):
 @cli.command(name="enable-counts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("tables", nargs=-1)
@@ -950,7 +951,7 @@ def enable_counts(path, tables, load_extension):
 @cli.command(name="reset-counts")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=DatabasePath(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @load_extension_option
@@ -3103,7 +3104,7 @@ def insert_files(
 @cli.command(name="analyze-tables")
 @click.argument(
     "path",
-    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False, exists=True),
+    type=DatabasePath(file_okay=True, dir_okay=False, allow_dash=False, exists=True),
     required=True,
 )
 @click.argument("tables", nargs=-1)

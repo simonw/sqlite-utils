@@ -26,6 +26,12 @@ The ``sqlite-utils query`` command lets you run queries directly against a SQLit
 
     sqlite-utils dogs.db "select * from dogs"
 
+Database arguments can also be `SQLite URI filenames <https://www.sqlite.org/uri.html>`__. For example, use ``mode=ro`` to query a database without allowing writes and ``immutable=1`` when the file will not change:
+
+.. code-block:: bash
+
+    sqlite-utils 'file:dogs.db?mode=ro&immutable=1' "select * from dogs"
+
 .. note::
     In Python: :ref:`db.query() <python_api_query>`  CLI reference: :ref:`sqlite-utils query <cli_ref_query>`
 
