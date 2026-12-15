@@ -3198,6 +3198,20 @@ class Table(Queryable):
             new_cols=", ".join(quote_identifier(col) for col in new_cols),
         )
         create_and_copy.append(copy_sql)
+        # Capture triggers so they can be recreated against the rebuilt table.
+        # With keep_table the old table keeps its triggers, so only recreate
+        # them when the old table is dropped.
+        trigger_create_sqls = []
+        if keep_table is None:
+            trigger_create_sqls = [
+                row["sql"]
+                for row in self.db.query(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+                    "AND tbl_name = :table_name AND sql IS NOT NULL;",
+                    {"table_name": self.name},
+                )
+            ]
+
         # Capture indexes before the old table is changed. Simple indexes that
         # reference renamed columns are recreated from structured PRAGMA
         # metadata instead of editing their stored CREATE INDEX SQL.
@@ -3316,6 +3330,8 @@ class Table(Queryable):
             )
         # Re-add existing indexes
         sqls.extend(index_create_sqls)
+        # Re-add existing triggers
+        sqls.extend(trigger_create_sqls)
         return new_table_name, create_and_copy, sqls
 
     def extract(
