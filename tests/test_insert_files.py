@@ -204,3 +204,74 @@ def test_insert_files_bad_text_encoding_error():
         assert result.output.strip().startswith(
             f"Error: Could not read file '{latin.resolve()!s}' as text"
         )
+
+
+def test_insert_files_add(tmp_path):
+    db_path = str(tmp_path / "out.db")
+    paths = [tmp_path / "one", tmp_path / "two"]
+    for path in paths:
+        path.write_bytes(b"example")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert-files",
+            db_path,
+            "files",
+            *map(str, paths),
+            "-c",
+            "name",
+            "-a",
+            "category",
+            '"a:b"',
+            "--add",
+            "batch",
+            "42",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert list(Database(db_path)["files"].rows) == [
+        {"name": path.name, "category": "a:b", "batch": 42} for path in paths
+    ]
+
+
+def test_insert_files_add_stdin(tmp_path):
+    db_path = str(tmp_path / "out.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert-files",
+            db_path,
+            "files",
+            "-",
+            "-a",
+            "batch",
+            "0",
+        ],
+        input=b"hello",
+    )
+    assert result.exit_code == 0, result.output
+    assert Database(db_path)["files"].get("-") == {
+        "path": "-",
+        "content": b"hello",
+        "size": 5,
+        "batch": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-a", "category", "unquoted"],
+        ["-a", "PATH", "1"],
+        ["-a", "x", "1", "-a", "X", "2"],
+        ["-c", "filename:name", "-a", "filename", "1"],
+    ],
+)
+def test_insert_files_invalid_add(tmp_path, args):
+    path = tmp_path / "out.db"
+    result = CliRunner().invoke(
+        cli.cli, ["insert-files", str(path), "files", "-", *args]
+    )
+    assert result.exit_code == 2
+    assert "--add" in result.output
+    assert not path.exists()

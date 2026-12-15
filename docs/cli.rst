@@ -1806,6 +1806,17 @@ You can change the name of one of these columns using a ``-c colname:coldef`` pa
 
 You can pass ``--replace`` or ``--upsert`` to indicate what should happen if you try to insert a file with an existing primary key. Pass ``--alter`` to cause any missing columns to be added to the table.
 
+To add a constant value to every file, pass a column name and a JSON value
+to ``-a`` or ``--add``. Repeat the option for multiple columns. String values
+need JSON double quotes inside the shell quotes:
+
+.. code-block:: bash
+
+    sqlite-utils insert-files gifs.db images *.gif -a file_type '"gif"' -a batch 42
+
+These columns are added to the default columns or to those selected with
+``-c``. Each added column must have a distinct name.
+
 The full list of column definitions you can use is as follows:
 
 ``name``
