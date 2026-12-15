@@ -4,6 +4,39 @@
  Changelog
 ===========
 
+.. _v4_4:
+
+4.4 (2026-12-14)
+----------------
+
+``table.transform()`` and ``table.extract()`` now accept a ``before_swap=`` callback. You can use this to :ref:`inspect or modify the replacement table <python_api_before_swap>` after the rows have been copied but before it takes the place of the original. (`#1064 <https://github.com/simonw/sqlite-utils/pull/1064>`__)
+
+**Table transformations and foreign keys**
+
+- ``table.transform()`` and ``table.extract()`` now recognize foreign keys that refer to the table using different capitalization, such as ``REFERENCES AUTHORS`` for a table called ``authors``. Thanks, `Ruijie Qiu <https://github.com/cupidryan2-art>`__. (:issue:`1037`, `#1038 <https://github.com/simonw/sqlite-utils/pull/1038>`__)
+- ``table.transform()`` now restores the previous value of ``PRAGMA legacy_alter_table`` even if the transformation fails. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1052`, `#1053 <https://github.com/simonw/sqlite-utils/pull/1053>`__)
+- ``db.add_foreign_keys()`` now accepts an iterator or generator of foreign key definitions. Thanks, `xroneyaa <https://github.com/xroneyaa>`__. (:issue:`1046`, `#1047 <https://github.com/simonw/sqlite-utils/pull/1047>`__)
+
+**Migrations**
+
+- ``sqlite-utils migrate`` now checks ``--stop-before`` against all migration sets before applying any migrations. Thanks, `Samran Asif <https://github.com/webdevsamran>`__. (:issue:`870`, `#871 <https://github.com/simonw/sqlite-utils/pull/871>`__)
+- ``sqlite-utils migrate``, ``sqlite-utils create-migration`` and ``--record`` now work with Python migration files saved as UTF-8 with a byte order mark (BOM). Thanks, `Duc Nguyen Tien <https://github.com/ducnt3>`__. (:issue:`1035`, `#1036 <https://github.com/simonw/sqlite-utils/pull/1036>`__)
+- The ``add_migration()`` and ``append_to_last()`` methods on :class:`~sqlite_utils.migrations.MigrationsFile` now raise ``TypeError`` if you pass a single string as ``statements``.  Thanks, `Manav <https://github.com/manav4u>`__. (:issue:`1061`, `#1062 <https://github.com/simonw/sqlite-utils/pull/1062>`__)
+
+**Importing data**
+
+- ``sqlite-utils memory`` no longer combines rows from different files when a generated table name matches another input filename. Thanks, `biefan <https://github.com/biefan>`__. (:issue:`1005`, `#1006 <https://github.com/simonw/sqlite-utils/pull/1006>`__)
+- ``rows_from_file()`` now raises ``RowError`` if a CSV or TSV row has extra values and storing them under ``extras_key=`` would overwrite a value in an existing column. Thanks, `Huma Ali <https://github.com/humaali-create>`__. (:issue:`1059`, `#1060 <https://github.com/simonw/sqlite-utils/pull/1060>`__)
+- When you pass an iterator or generator as ``hash_id_columns=``, sqlite-utils now uses the specified columns for every row. Thanks, `eric <https://github.com/0xeriiic>`__. (:issue:`991`, `#992 <https://github.com/simonw/sqlite-utils/pull/992>`__)
+- Fixed a performance regression in :ref:`v4_3` that slowed down ``table.insert_all()``. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`1032`, `#1033 <https://github.com/simonw/sqlite-utils/pull/1033>`__)
+
+**Other fixes**
+
+- ``db.create_view(..., replace=True)`` and ``sqlite-utils create-view --replace`` now keep the existing view if SQLite rejects the replacement SQL. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1048`, `#1049 <https://github.com/simonw/sqlite-utils/pull/1049>`__)
+- ``table.detect_fts()`` now handles table names containing double quotes. Thanks, `Khushal Dangar <https://github.com/khushalx>`__. (:issue:`984`, `#985 <https://github.com/simonw/sqlite-utils/pull/985>`__)
+- On SQLite versions before 3.30.0, ``table.search()`` can now sort results by rank for FTS5 tables with names containing spaces or double quotes.
+- Python files passed to ``--functions`` and to ``sqlite-utils insert --code`` or ``sqlite-utils upsert --code`` can now start with a UTF-8 byte order mark.
+
 .. _v4_3:
 
 4.3 (2026-12-10)

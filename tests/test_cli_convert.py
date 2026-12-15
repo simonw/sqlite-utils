@@ -622,7 +622,8 @@ def test_convert_where_multi(fresh_db_and_path):
     ]
 
 
-def test_convert_code_standard_input(fresh_db_and_path):
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_convert_code_standard_input(fresh_db_and_path, encoding):
     db, db_path = fresh_db_and_path
     db.table("names").insert_all([{"id": 1, "name": "Cleo"}], pk="id")
     result = CliRunner().invoke(
@@ -634,7 +635,7 @@ def test_convert_code_standard_input(fresh_db_and_path):
             "name",
             "-",
         ],
-        input="value.upper()",
+        input="value.upper()".encode(encoding),
     )
     assert result.exit_code == 0, result.output
     assert list(db.table("names").rows) == [

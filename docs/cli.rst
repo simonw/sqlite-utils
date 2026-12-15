@@ -537,6 +537,8 @@ If two files have the same name they will be assigned a numeric suffix:
 
     sqlite-utils memory foo/data.csv bar/data.csv "select * from data_2"
 
+Table names that differ only in ASCII letter case also receive a suffix. Suffixes skip names used by other inputs. For example, with inputs named ``data.csv``, ``data.json`` and ``data_2.csv``, the tables are ``data``, ``data_3`` and ``data_2`` respectively.
+
 File names and the ``t``, ``t1``, ``t2`` aliases share one namespace. If a file is named like an alias that refers to a different input the command stops with an error, because the same name cannot mean both:
 
 .. code-block:: bash

@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import pdb  # noqa: T100
+import string
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -1982,17 +1983,11 @@ def create_view(path, view, select, ignore, replace, load_extension):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    # Does view already exist?
-    if view in db.view_names():
-        if ignore:
-            return
-        elif replace:
-            db.view(view).drop()
-        else:
-            raise click.ClickException(
-                f'View "{view}" already exists. Use --replace to delete and replace it.'
-            )
-    db.create_view(view, select)
+    if not (ignore or replace) and view in db.view_names():
+        raise click.ClickException(
+            f'View "{view}" already exists. Use --replace to delete and replace it.'
+        )
+    db.create_view(view, select, ignore=ignore, replace=replace and not ignore)
 
 
 @cli.command(name="drop-view")
@@ -2115,7 +2110,7 @@ def query(
     )
 
 
-_ASCII_LOWER = {ord(c): ord(c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 def _identifier_key(name):
@@ -2123,29 +2118,8 @@ def _identifier_key(name):
     return name.translate(_ASCII_LOWER)
 
 
-def _memory_import_names(paths):
-    "The table name each memory input will use, worked out without opening anything."
-    stem_counts = {}
-    names = []
-    for path in paths:
-        if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
-            path = path.rsplit(":", 1)[0]
-        if path in ("-", "stdin"):
-            names.append("stdin")
-            continue
-        stem = pathlib.Path(path).stem
-        if stem_counts.get(stem):
-            name = "{}_{}".format(stem, stem_counts[stem])
-        else:
-            name = stem
-        stem_counts[stem] = stem_counts.get(stem, 1) + 1
-        names.append(name)
-    return names
-
-
-def _check_memory_input_names(paths):
+def _check_memory_input_names(paths, names):
     "Refuse inputs where a file name and a positional alias mean different tables."
-    names = _memory_import_names(paths)
     conflicts = []
     for owner, name in enumerate(names):
         key = _identifier_key(name)
@@ -2287,30 +2261,27 @@ def memory(
     if (dump or save or schema or analyze) and not paths:
         paths = [sql]
         sql = None
-    _check_memory_input_names(paths)
-    stem_counts = {}
-    for i, path in enumerate(paths):
+    inputs = []
+    for path in paths:
         # Path may have a :format suffix
-        fp = None
-        should_close_fp = False
         if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
             path, suffix = path.rsplit(":", 1)
             format = Format[suffix.upper()]
         else:
             format = None
-        if path in ("-", "stdin"):
-            fp = sys.stdin.buffer
-            file_table = "stdin"
-        else:
-            file_path = pathlib.Path(path)
-            stem = file_path.stem
-            if stem_counts.get(stem):
-                file_table = f"{stem}_{stem_counts[stem]}"
-            else:
-                file_table = stem
-            stem_counts[stem] = stem_counts.get(stem, 1) + 1
-            fp = file_path.open("rb")
-            should_close_fp = True
+        inputs.append((path, format))
+
+    # Reserve literal input stems before allocating suffixes for duplicates.
+    stems = (
+        "stdin" if path in ("-", "stdin") else pathlib.Path(path).stem
+        for path, _ in inputs
+    )
+    # SQLite folds ASCII letters only when comparing identifiers.
+    table_names = dedupe_keys(stems, normalize=_identifier_key)
+    _check_memory_input_names([path for path, _ in inputs], table_names)
+    for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
+        should_close_fp = path not in ("-", "stdin")
+        fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer
         try:
             rows, format_used = rows_from_file(fp, format=format, encoding=encoding)
             tracker = None
@@ -3407,7 +3378,7 @@ def convert(
         raise click.ClickException("--drop can only be used with --output or --multi")
     if code == "-":
         # Read code from standard input
-        code = sys.stdin.read()
+        code = sys.stdin.read().removeprefix("\ufeff")
     where_args = dict(param) if param else []
     # Compile the code into a function body called fn(value)
     try:
@@ -3717,7 +3688,7 @@ def _register_functions(db, functions):
     # Check if this is a file path
     if "\n" not in functions and functions.endswith(".py"):
         try:
-            functions = pathlib.Path(functions).read_text()
+            functions = pathlib.Path(functions).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {functions}")
 
@@ -3745,7 +3716,7 @@ def _rows_from_code(code):
     # code may be a path to a .py file
     if "\n" not in code and code.endswith(".py"):
         try:
-            code = pathlib.Path(code).read_text()
+            code = pathlib.Path(code).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {code}")
     namespace: dict[str, Any] = {}

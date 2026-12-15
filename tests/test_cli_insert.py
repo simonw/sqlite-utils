@@ -897,14 +897,16 @@ def test_insert_code(tmpdir, code):
     ]
 
 
-def test_insert_code_from_file(tmpdir):
+@pytest.mark.parametrize("command", ("insert", "upsert"))
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_insert_code_from_file(tmpdir, command, encoding):
     db_path = str(tmpdir / "dogs.db")
     code_path = str(tmpdir / "gen.py")
-    with open(code_path, "w") as fp:
+    with open(code_path, "w", encoding=encoding) as fp:
         fp.write(CODE_ROWS_FUNCTION)
     result = CliRunner().invoke(
         cli.cli,
-        ["insert", db_path, "creatures", "--code", code_path],
+        [command, db_path, "creatures", "--code", code_path, "--pk", "id"],
     )
     assert result.exit_code == 0, result.output
     assert list(Database(db_path).table("creatures").rows) == [
