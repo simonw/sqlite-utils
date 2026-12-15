@@ -293,6 +293,51 @@ def test_insert_stop_after(tmpdir, input, args):
     )
 
 
+@pytest.mark.parametrize("command", ["insert", "upsert"])
+def test_insert_stop_after_zero(tmpdir, command):
+    # An explicit --stop-after 0 means "insert nothing", not "no limit"
+    # (omitting the flag already means unlimited).
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [command, db_path, "rows", "-", "--stop-after", "0", "--pk", "id"],
+        input=json.dumps(
+            [
+                {"id": 1, "name": "One"},
+                {"id": 2, "name": "Two"},
+                {"id": 3, "name": "Three"},
+            ]
+        ),
+    )
+    assert result.exit_code == 0
+    db = Database(db_path)
+    assert not db["rows"].exists() or db["rows"].count == 0
+
+
+def test_insert_stop_after_zero_text_convert(tmpdir):
+    # --text --convert with --stop-after 0 inserts nothing (the convert
+    # function is not called) instead of crashing on the empty stream.
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert",
+            db_path,
+            "text",
+            "-",
+            "--text",
+            "--convert",
+            '{"text": text.upper()}',
+            "--stop-after",
+            "0",
+        ],
+        input="hello",
+    )
+    assert result.exit_code == 0, result.output
+    db = Database(db_path)
+    assert not db["text"].exists() or db["text"].count == 0
+
+
 @pytest.mark.parametrize(
     "options",
     (
@@ -389,6 +434,49 @@ def test_insert_truncate_empty(tmp_path, input, options):
         assert list(reopened.table("items").rows) == []
         assert reopened.table("items").schema == schema
         assert reopened.table("items").indexes == indexes
+
+
+@pytest.mark.parametrize(
+    "payload,options",
+    (
+        ('""', []),
+        ('""', ["--flatten"]),
+        ('"not a row"', []),
+        ("null", []),
+        ("false", []),
+        ("42", []),
+    ),
+)
+def test_insert_truncate_rejects_scalar_json(db_path, payload, options):
+    with Database(db_path) as db:
+        table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+        table.create_index(["name"])
+        schema, indexes = table.schema, table.indexes
+    args = ["insert", db_path, "items", "-", "--truncate"] + options
+    runner = CliRunner()
+    result = runner.invoke(cli.cli, args, input=payload)
+    assert result.exit_code == 1, result.output
+    assert result.output == "Error: JSON input must be an object or an array\n"
+    with Database(db_path) as db:
+        table = db.table("items")
+        assert list(table.rows) == [{"id": 1, "name": "old"}]
+        assert (table.schema, table.indexes) == (schema, indexes)
+
+    result = runner.invoke(cli.cli, args, input='[{"id": 2, "name": "fresh"}]')
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"id": 2, "name": "fresh"}]
+
+
+def test_insert_array_of_scalars_with_convert(db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "items", "-", "--convert", '{"value": row}'],
+        input="[1, 2]",
+    )
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"value": 1}, {"value": 2}]
 
 
 def test_insert_alter(db_path, tmpdir):
@@ -809,14 +897,16 @@ def test_insert_code(tmpdir, code):
     ]
 
 
-def test_insert_code_from_file(tmpdir):
+@pytest.mark.parametrize("command", ("insert", "upsert"))
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_insert_code_from_file(tmpdir, command, encoding):
     db_path = str(tmpdir / "dogs.db")
     code_path = str(tmpdir / "gen.py")
-    with open(code_path, "w") as fp:
+    with open(code_path, "w", encoding=encoding) as fp:
         fp.write(CODE_ROWS_FUNCTION)
     result = CliRunner().invoke(
         cli.cli,
-        ["insert", db_path, "creatures", "--code", code_path],
+        [command, db_path, "creatures", "--code", code_path, "--pk", "id"],
     )
     assert result.exit_code == 0, result.output
     assert list(Database(db_path).table("creatures").rows) == [

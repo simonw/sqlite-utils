@@ -1,6 +1,5 @@
 import base64
 import csv as csv_std
-import difflib
 import hashlib
 import inspect
 import io
@@ -9,6 +8,7 @@ import json
 import os
 import pathlib
 import pdb  # noqa: T100
+import string
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -21,6 +21,7 @@ from click_default_group import DefaultGroup
 
 import sqlite_utils
 from sqlite_utils import recipes
+from sqlite_utils.cli_migrations import create_migration, migrate, record_options
 from sqlite_utils.db import (
     DEFAULT,
     AlterError,
@@ -33,6 +34,8 @@ from sqlite_utils.db import (
     quote_identifier,
 )
 from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
+from sqlite_utils.recording import Call, render_value
+from sqlite_utils.recording import migration_name as _migration_name
 from sqlite_utils.utils import maximize_csv_field_size_limit
 
 from .utils import (
@@ -40,6 +43,7 @@ from .utils import (
     OperationalError,
     TypeTracker,
     _compile_code,
+    _register_db_for_cleanup,
     chunks,
     decode_base64_values,
     dedupe_keys,
@@ -54,26 +58,6 @@ from .utils import (
 )
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
-
-
-def _register_db_for_cleanup(db):
-    """Register a database to be closed when the Click context is cleaned up."""
-    ctx = click.get_current_context(silent=True)
-    if ctx is None:
-        return
-    if "_databases_to_close" not in ctx.meta:
-        ctx.meta["_databases_to_close"] = []
-        ctx.call_on_close(lambda: _close_databases(ctx))
-    ctx.meta["_databases_to_close"].append(db)
-
-
-def _close_databases(ctx):
-    """Close all databases registered for cleanup."""
-    for db in ctx.meta.get("_databases_to_close", []):
-        try:
-            db.close()
-        except sqlite3.Error:
-            pass
 
 
 VALID_COLUMN_TYPES = ("INTEGER", "TEXT", "FLOAT", "REAL", "BLOB", "ANY")
@@ -168,6 +152,15 @@ def functions_option(fn):
         ),
         multiple=True,
     )(fn)
+
+
+def _ensure_path_exists(path):
+    "The exists=True check for a PATH argument, for commands that support --record"
+    ctx = click.get_current_context()
+    param = next(p for p in ctx.command.params if p.name == "path")
+    click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False).convert(
+        path, param, ctx
+    )
 
 
 @click.group(
@@ -481,7 +474,7 @@ def dump(path, load_extension):
 @cli.command(name="add-column")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -525,6 +518,7 @@ def dump(path, load_extension):
     help="If column already exists, do nothing",
 )
 @load_extension_option
+@record_options
 def add_column(
     path,
     table,
@@ -535,6 +529,7 @@ def add_column(
     not_null_default,
     ignore,
     load_extension,
+    recorder,
 ):
     """Add a column to the specified table
 
@@ -543,13 +538,39 @@ def add_column(
     \b
         sqlite-utils add-column chickens.db chickens weight float
     """
+    call = Call(
+        "db.table",
+        (table,),
+        "add_column",
+        (col_name, col_type) if col_type else (col_name,),
+        {"fk": fk, "fk_col": fk_col, "not_null_default": not_null_default},
+    )
+    if recorder:
+        statement = call.render()
+        if ignore:
+            # The CLI implements --ignore by catching OperationalError,
+            # which has no API equivalent - record a guard instead. SQLite
+            # column names are case-insensitive, so the guard is too.
+            statement = (
+                "if {} not in {{c.lower() for c in db.table({}).columns_dict}}:" "\n{}"
+            ).format(
+                render_value(col_name.lower()),
+                render_value(table),
+                textwrap.indent(call.render(width=80), "    "),
+            )
+        recorder.record_call(
+            path,
+            call,
+            default_name=_migration_name("add_column", table, col_name),
+            statement=statement,
+        )
+        return
+    _ensure_path_exists(path)
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db.table(table).add_column(
-            col_name, col_type, fk=fk, fk_col=fk_col, not_null_default=not_null_default
-        )
+        call.run(db)
     except OperationalError as ex:
         if not ignore:
             raise click.ClickException(str(ex))
@@ -652,7 +673,7 @@ def index_foreign_keys(path, load_extension):
 @cli.command(name="create-index")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -672,8 +693,9 @@ def index_foreign_keys(path, load_extension):
     is_flag=True,
 )
 @load_extension_option
+@record_options
 def create_index(
-    path, table, column, name, unique, if_not_exists, analyze, load_extension
+    path, table, column, name, unique, if_not_exists, analyze, load_extension, recorder
 ):
     """
     Add an index to the specified table for the specified columns
@@ -688,22 +710,38 @@ def create_index(
     \b
         sqlite-utils create-index chickens.db chickens -- -name
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     # Treat -prefix as descending for columns
     columns = []
     for col in column:
         if col.startswith("-"):
             col = DescIndex(col[1:])
         columns.append(col)
-    db.table(table).create_index(
-        columns,
-        index_name=name,
-        unique=unique,
-        if_not_exists=if_not_exists,
-        analyze=analyze,
+    call = Call(
+        "db.table",
+        (table,),
+        "create_index",
+        (columns,),
+        {
+            "index_name": name,
+            "unique": unique,
+            "if_not_exists": if_not_exists,
+            "analyze": analyze,
+        },
     )
+    if recorder:
+        recorder.record_call(
+            path,
+            call,
+            default_name=_migration_name(
+                "create_index", table, *(str(c) for c in columns)
+            ),
+        )
+        return
+    _ensure_path_exists(path)
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
+    call.run(db)
 
 
 @cli.command(name="drop-index")
@@ -1252,7 +1290,7 @@ def insert_upsert_implementation(
                 csv_reader_args["delimiter"] = delimiter
             if quotechar:
                 csv_reader_args["quotechar"] = quotechar
-            reader = csv_std.reader(decoded, **csv_reader_args)  # type: ignore
+            reader = csv_std.reader(decoded, **csv_reader_args)
             first_row = next(reader)
             if no_headers:
                 headers = [f"untitled_{i + 1}" for i in range(len(first_row))]
@@ -1282,6 +1320,10 @@ def insert_upsert_implementation(
                     docs = json.load(decoded)
                     if isinstance(docs, dict):
                         docs = [docs]
+                    elif not isinstance(docs, list):
+                        raise click.ClickException(
+                            "JSON input must be an object or an array"
+                        )
             except json.decoder.JSONDecodeError as ex:
                 raise click.ClickException(
                     f"Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {ex}"
@@ -1289,7 +1331,7 @@ def insert_upsert_implementation(
             if flatten:
                 docs = (_flatten(doc) for doc in docs)
 
-        if stop_after:
+        if stop_after is not None:
             docs = itertools.islice(docs, stop_after)
 
         if convert:
@@ -1303,17 +1345,22 @@ def insert_upsert_implementation(
                 docs = (fn(doc["line"]) for doc in docs)
             elif text:
                 # Special case: this is allowed to be an iterable
-                text_value = next(iter(docs))["text"]
-                fn_return = fn(text_value)
-                if isinstance(fn_return, dict):
-                    docs = [fn_return]
+                try:
+                    text_value = next(iter(docs))["text"]
+                except StopIteration:
+                    # Empty stream (e.g. --stop-after 0): nothing to convert.
+                    docs = iter(())
                 else:
-                    try:
-                        docs = iter(fn_return)
-                    except TypeError:
-                        raise click.ClickException(
-                            "--convert must return dict or iterator"
-                        )
+                    fn_return = fn(text_value)
+                    if isinstance(fn_return, dict):
+                        docs = [fn_return]
+                    else:
+                        try:
+                            docs = iter(fn_return)
+                        except TypeError:
+                            raise click.ClickException(
+                                "--convert must return dict or iterator"
+                            )
             else:
                 docs = (fn(doc) or doc for doc in docs)
 
@@ -1746,6 +1793,7 @@ def create_database(path, enable_wal, init_spatialite, load_extension):
     is_flag=True,
     help="Apply STRICT mode to created table",
 )
+@record_options
 def create_table(
     path,
     table,
@@ -1759,6 +1807,7 @@ def create_table(
     transform,
     load_extension,
     strict,
+    recorder,
 ):
     """
     Add a table with the specified columns. Columns should be specified using
@@ -1773,9 +1822,6 @@ def create_table(
 
     Valid column types are text, integer, real, float, blob and any.
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     if len(columns) % 2 == 1:
         raise click.ClickException(
             "columns must be an even number of 'name' 'type' pairs"
@@ -1790,22 +1836,33 @@ def create_table(
                 f"column types must be one of {VALID_COLUMN_TYPES}"
             )
         coltypes[name] = ctype.upper()
+    kwargs: dict[str, Any] = {}
+    if pks:
+        kwargs["pk"] = pks[0] if len(pks) == 1 else pks
+    if not_null:
+        kwargs["not_null"] = list(not_null)
+    if default:
+        kwargs["defaults"] = dict(default)
+    if fk:
+        kwargs["foreign_keys"] = list(fk)
+    kwargs.update(ignore=ignore, replace=replace, transform=transform)
+    if strict:
+        kwargs["strict"] = True
+    call = Call("db.table", (table,), "create", (coltypes,), kwargs)
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("create_table", table)
+        )
+        return
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     # Does table already exist?
     if table in db.table_names() and not ignore and not replace and not transform:
         raise click.ClickException(
             f'Table "{table}" already exists. Use --replace to delete and replace it.'
         )
-    db.table(table).create(
-        coltypes,
-        pk=pks[0] if len(pks) == 1 else pks,
-        not_null=not_null,
-        defaults=dict(default),
-        foreign_keys=fk,
-        ignore=ignore,
-        replace=replace,
-        transform=transform,
-        strict=strict,
-    )
+    call.run(db)
 
 
 @cli.command(name="duplicate")
@@ -1865,7 +1922,8 @@ def rename_table(path, table, new_name, ignore, load_extension):
 @click.argument("table")
 @click.option("--ignore", is_flag=True, help="If table does not exist, do nothing")
 @load_extension_option
-def drop_table(path, table, ignore, load_extension):
+@record_options
+def drop_table(path, table, ignore, load_extension, recorder):
     """Drop the specified table
 
     Example:
@@ -1873,11 +1931,17 @@ def drop_table(path, table, ignore, load_extension):
     \b
         sqlite-utils drop-table chickens.db chickens
     """
+    call = Call("db.table", (table,), "drop", (), {"ignore": ignore})
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("drop_table", table)
+        )
+        return
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db.table(table).drop(ignore=ignore)
+        call.run(db)
     except NoTable:
         # A view exists with this name
         if not ignore:
@@ -1919,17 +1983,11 @@ def create_view(path, view, select, ignore, replace, load_extension):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    # Does view already exist?
-    if view in db.view_names():
-        if ignore:
-            return
-        elif replace:
-            db.view(view).drop()
-        else:
-            raise click.ClickException(
-                f'View "{view}" already exists. Use --replace to delete and replace it.'
-            )
-    db.create_view(view, select)
+    if not (ignore or replace) and view in db.view_names():
+        raise click.ClickException(
+            f'View "{view}" already exists. Use --replace to delete and replace it.'
+        )
+    db.create_view(view, select, ignore=ignore, replace=replace and not ignore)
 
 
 @cli.command(name="drop-view")
@@ -2166,29 +2224,27 @@ def memory(
     if (dump or save or schema or analyze) and not paths:
         paths = [sql]
         sql = None
-    stem_counts = {}
-    for i, path in enumerate(paths):
+    inputs = []
+    for path in paths:
         # Path may have a :format suffix
-        fp = None
-        should_close_fp = False
         if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
             path, suffix = path.rsplit(":", 1)
             format = Format[suffix.upper()]
         else:
             format = None
-        if path in ("-", "stdin"):
-            fp = sys.stdin.buffer
-            file_table = "stdin"
-        else:
-            file_path = pathlib.Path(path)
-            stem = file_path.stem
-            if stem_counts.get(stem):
-                file_table = f"{stem}_{stem_counts[stem]}"
-            else:
-                file_table = stem
-            stem_counts[stem] = stem_counts.get(stem, 1) + 1
-            fp = file_path.open("rb")
-            should_close_fp = True
+        inputs.append((path, format))
+
+    # Reserve literal input stems before allocating suffixes for duplicates.
+    stems = (
+        "stdin" if path in ("-", "stdin") else pathlib.Path(path).stem
+        for path, _ in inputs
+    )
+    # SQLite folds ASCII letters only when comparing identifiers.
+    ascii_lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    table_names = dedupe_keys(stems, normalize=lambda stem: stem.translate(ascii_lower))
+    for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
+        should_close_fp = path not in ("-", "stdin")
+        fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer
         try:
             rows, format_used = rows_from_file(fp, format=format, encoding=encoding)
             tracker = None
@@ -2729,6 +2785,7 @@ def schema(
 )
 @click.option("--sql", is_flag=True, help="Output SQL without executing it")
 @load_extension_option
+@record_options
 def transform(
     path,
     table,
@@ -2747,6 +2804,7 @@ def transform(
     strict,
     sql,
     load_extension,
+    recorder,
 ):
     """Transform a table beyond the capabilities of ALTER TABLE
 
@@ -2757,9 +2815,8 @@ def transform(
             --drop column1 \\
             --rename column2 column_renamed
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
+    if recorder and sql:
+        raise click.UsageError("--sql cannot be used with --record")
     types = {}
     for column, ctype in type:
         if ctype.upper() not in VALID_COLUMN_TYPES:
@@ -2794,34 +2851,40 @@ def transform(
     elif pk_none:
         pk_value = None
 
-    table_obj = db.table(table)
+    # Only pass options that were used, so a recorded call stays readable
+    kwargs: dict[str, Any] = {}
+    for key, value in (
+        ("types", types),
+        ("drop", drop_set),
+        ("rename", rename_dict),
+        ("column_order", column_order_list),
+        ("not_null", not_null_dict),
+        ("defaults", default_dict),
+        ("drop_foreign_keys", list(drop_foreign_keys_value or [])),
+        ("add_foreign_keys", list(add_foreign_keys_value or [])),
+    ):
+        if value:
+            kwargs[key] = value
+    if pk_value is not DEFAULT:
+        kwargs["pk"] = pk_value
+    if strict is not None:
+        kwargs["strict"] = strict
+    call = Call("db.table", (table,), "transform", (), kwargs)
+
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("transform", table)
+        )
+        return
+
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     if sql:
-        for line in table_obj.transform_sql(
-            types=types,
-            drop=drop_set,
-            rename=rename_dict,
-            column_order=column_order_list,
-            not_null=not_null_dict,
-            pk=pk_value,
-            defaults=default_dict,
-            drop_foreign_keys=drop_foreign_keys_value,
-            add_foreign_keys=add_foreign_keys_value,
-            strict=strict,
-        ):
+        for line in db.table(table).transform_sql(**kwargs):
             click.echo(line)
     else:
-        table_obj.transform(
-            types=types,
-            drop=drop_set,
-            rename=rename_dict,
-            column_order=column_order_list,
-            not_null=not_null_dict,
-            pk=pk_value,
-            defaults=default_dict,
-            drop_foreign_keys=drop_foreign_keys_value,
-            add_foreign_keys=add_foreign_keys_value,
-            strict=strict,
-        )
+        call.run(db)
 
 
 @cli.command()
@@ -3278,7 +3341,7 @@ def convert(
         raise click.ClickException("--drop can only be used with --output or --multi")
     if code == "-":
         # Read code from standard input
-        code = sys.stdin.read()
+        code = sys.stdin.read().removeprefix("\ufeff")
     where_args = dict(param) if param else []
     # Compile the code into a function body called fn(value)
     try:
@@ -3457,183 +3520,6 @@ def create_spatial_index(db_path, table, column_name, load_extension):
     db.table(table).create_spatial_index(column_name)
 
 
-def _find_migration_files(migrations):
-    if not migrations:
-        migrations = [pathlib.Path.cwd()]
-    files = set()
-    for path_str in migrations:
-        path = pathlib.Path(path_str)
-        if path.is_dir():
-            files.update(path.rglob("migrations.py"))
-        else:
-            files.add(path)
-    return sorted(files)
-
-
-def _compatible_migration_set(obj):
-    return isinstance(obj, sqlite_utils.Migrations) or all(
-        hasattr(obj, attr) for attr in ("name", "applied", "pending", "apply")
-    )
-
-
-def _load_migration_sets(files):
-    migration_sets = []
-    for filepath in files:
-        code = filepath.read_text()
-        namespace = {
-            "__file__": str(filepath),
-            "__name__": "__sqlite_utils_migration__",
-        }
-        exec(code, namespace)  # noqa: S102
-        migration_sets.extend(
-            obj for obj in namespace.values() if _compatible_migration_set(obj)
-        )
-    return migration_sets
-
-
-def _display_migration_list(db, migration_sets):
-    for migration_set in migration_sets:
-        click.echo(f"Migrations for: {migration_set.name}")
-        click.echo()
-        click.echo("  Applied:")
-        for migration in migration_set.applied(db):
-            click.echo(f"    {migration.name} - {migration.applied_at}")
-        click.echo()
-        click.echo("  Pending:")
-        output = False
-        for migration in migration_set.pending(db):
-            output = True
-            click.echo(f"    {migration.name}")
-        if not output:
-            click.echo("    (none)")
-        click.echo()
-
-
-def _stop_before_for_migration_set(stop_before, migration_set_name):
-    matches = []
-    for value in stop_before:
-        set_name, separator, migration_name = value.partition(":")
-        if separator:
-            if set_name == migration_set_name:
-                matches.append(migration_name)
-        else:
-            matches.append(value)
-    return matches
-
-
-@click.command()
-@click.argument(
-    "db_path", type=click.Path(dir_okay=False, readable=True, writable=True)
-)
-@click.argument("migrations", type=click.Path(dir_okay=True, exists=True), nargs=-1)
-@click.option(
-    "--stop-before",
-    multiple=True,
-    help="Stop before applying this migration. Use set:name to target a migration set.",
-)
-@click.option(
-    "list_", "--list", is_flag=True, help="List migrations without running them"
-)
-@click.option("-v", "--verbose", is_flag=True, help="Show verbose output")
-def migrate(db_path, migrations, stop_before, list_, verbose):
-    """
-    Apply pending database migrations.
-
-    Usage:
-
-        sqlite-utils migrate database.db
-
-    This will find the migrations.py file in the current directory
-    or subdirectories and apply any pending migrations.
-
-    Or pass paths to one or more migrations.py files directly:
-
-        sqlite-utils migrate database.db path/to/migrations.py
-
-    Pass --list to see a list of applied and pending migrations
-    without applying them.
-
-    Use --stop-before migration_set:name to stop before a
-    migration. This option can be used multiple times.
-    """
-    files = _find_migration_files(migrations)
-    migration_sets = _load_migration_sets(files)
-    if not migration_sets:
-        raise click.ClickException("No migrations.py files found")
-
-    if list_:
-        if pathlib.Path(db_path).exists():
-            db = sqlite_utils.Database(db_path)
-        else:
-            # Listing is read-only - don't create the database file
-            db = sqlite_utils.Database(memory=True)
-        _register_db_for_cleanup(db)
-        # Legacy sqlite-migrate classes create the migrations table from
-        # their pending()/applied() methods - run the listing inside a
-        # transaction and roll it back so --list stays read-only
-        db.begin()
-        try:
-            _display_migration_list(db, migration_sets)
-        finally:
-            db.rollback()
-        return
-
-    db = sqlite_utils.Database(db_path)
-    _register_db_for_cleanup(db)
-
-    prev_schema = db.schema
-    if verbose:
-        click.echo(f"Migrating {db_path}")
-        click.echo("\nSchema before:\n")
-        click.echo(textwrap.indent(prev_schema, "  ") or "  (empty)")
-        click.echo()
-    if stop_before:
-        # Every --stop-before value must match at least one known migration
-        known_names = set()
-        for migration_set in migration_sets:
-            names = {m.name for m in migration_set.pending(db)}
-            names.update(m.name for m in migration_set.applied(db))
-            known_names.update(names)
-            known_names.update(f"{migration_set.name}:{name}" for name in names)
-        unknown = [value for value in stop_before if value not in known_names]
-        if unknown:
-            raise click.ClickException(
-                "--stop-before did not match any migrations: {}".format(
-                    ", ".join(unknown)
-                )
-            )
-    for migration_set in migration_sets:
-        matches = _stop_before_for_migration_set(stop_before, migration_set.name)
-        if isinstance(migration_set, sqlite_utils.Migrations):
-            try:
-                migration_set.apply(db, stop_before=matches)
-            except ValueError as e:
-                raise click.ClickException(str(e))
-        else:
-            # Legacy sqlite-migrate Migrations objects take a single string
-            # for stop_before, not a list
-            distinct = list(dict.fromkeys(matches))
-            if len(distinct) > 1:
-                raise click.ClickException(
-                    "Migration set '{}' uses the older sqlite-migrate class, "
-                    "which only supports a single --stop-before value - "
-                    "got: {}".format(migration_set.name, ", ".join(distinct))
-                )
-            migration_set.apply(db, stop_before=distinct[0] if distinct else None)
-    if verbose:
-        click.echo("Schema after:\n")
-        post_schema = db.schema
-        if post_schema == prev_schema:
-            click.echo("  (unchanged)")
-        else:
-            click.echo(textwrap.indent(post_schema, "  "))
-            click.echo("\nSchema diff:\n")
-            diff = list(
-                difflib.unified_diff(prev_schema.splitlines(), post_schema.splitlines())
-            )
-            click.echo("\n".join(diff[3:]))
-
-
 @cli.command(name="plugins")
 def plugins_list():
     "List installed plugins"
@@ -3643,6 +3529,7 @@ def plugins_list():
 ensure_plugins_loaded()
 pm.hook.register_commands(cli=cli)
 cli.add_command(migrate)
+cli.add_command(create_migration)
 
 
 def _render_common(title, values):
@@ -3764,7 +3651,7 @@ def _register_functions(db, functions):
     # Check if this is a file path
     if "\n" not in functions and functions.endswith(".py"):
         try:
-            functions = pathlib.Path(functions).read_text()
+            functions = pathlib.Path(functions).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {functions}")
 
@@ -3792,7 +3679,7 @@ def _rows_from_code(code):
     # code may be a path to a .py file
     if "\n" not in code and code.endswith(".py"):
         try:
-            code = pathlib.Path(code).read_text()
+            code = pathlib.Path(code).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {code}")
     namespace: dict[str, Any] = {}

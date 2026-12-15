@@ -537,6 +537,8 @@ If two files have the same name they will be assigned a numeric suffix:
 
     sqlite-utils memory foo/data.csv bar/data.csv "select * from data_2"
 
+Table names that differ only in ASCII letter case also receive a suffix. Suffixes skip names used by other inputs. For example, with inputs named ``data.csv``, ``data.json`` and ``data_2.csv``, the tables are ``data``, ``data_3`` and ``data_2`` respectively.
+
 To read from standard input, use either ``-`` or ``stdin`` as the filename - then use ``stdin`` or ``t`` or ``t1`` as the table name:
 
 .. code-block:: bash
@@ -1120,6 +1122,8 @@ If you omit the migration path it will search the current directory and subdirec
 
     sqlite-utils migrate creatures.db
 
+Subdirectories whose names start with a ``.``, ``node_modules`` directories and Python virtual environments (any directory containing a ``pyvenv.cfg`` file) are skipped. See :ref:`migrations_running` for details.
+
 Use ``--list`` to list applied and pending migrations without running them:
 
 .. code-block:: bash
@@ -1133,6 +1137,50 @@ Use ``--stop-before`` to stop before a named migration. The option can be passed
     sqlite-utils migrate creatures.db path/to/migrations.py \
       --stop-before creatures:add_weight \
       --stop-before sales:drop_index
+
+Use ``--dry-run`` to apply pending migrations inside a transaction that is then rolled back. This checks that they apply cleanly without changing the database, and will not create the database file if it does not exist:
+
+.. code-block:: bash
+
+    sqlite-utils migrate creatures.db --dry-run
+
+See :ref:`migrations_dry_run` for details.
+
+.. _cli_create_migration:
+
+Creating migrations
+===================
+
+The ``create-migration`` command adds an empty migration function to the ``migrations.py`` file in the current directory or one of its subdirectories, found the same way as for :ref:`sqlite-utils migrate <cli_migrate>`. If there isn't one, ``migrations.py`` is created in the current directory:
+
+.. code-block:: bash
+
+    sqlite-utils create-migration add_weight
+
+Use ``-f path/to/migrations.py`` to pick a specific file, which is required if more than one ``migrations.py`` file is found. Use ``--migration-set name`` to choose the migration set. Pass ``--no-transactional`` to register the migration with ``transactional=False``.
+
+To create a first migration that recreates the schema of an existing database, use ``--from-schema``:
+
+.. code-block:: bash
+
+    sqlite-utils create-migration initial --from-schema creatures.db
+
+See :ref:`migrations_bootstrap` for details.
+
+.. _cli_record:
+
+Recording commands as migrations
+================================
+
+The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands accept a ``--record`` option, or ``-R`` for short. Instead of changing the database, the command writes the equivalent Python code as a new migration:
+
+.. code-block:: bash
+
+    sqlite-utils add-column creatures.db creatures weight float -R
+
+The migration is added to the ``migrations.py`` file in the current directory or one of its subdirectories, found the same way as for :ref:`sqlite-utils migrate <cli_migrate>`. ``migrations.py`` is created in the current directory if there isn't one, and finding more than one is an error. Use ``--record-to path/to/migrations.py`` to write to a specific file instead.
+
+The migration is checked against the database first by applying it in a transaction that is then rolled back. See :ref:`migrations_record` for details, including the ``--append``, ``--migration-name``, ``--migration-set`` and ``--no-validate`` options.
 
 .. _cli_inserting_data:
 
@@ -1194,6 +1242,8 @@ You can delete all the existing rows in the table before inserting the new recor
 .. code-block:: bash
 
     sqlite-utils insert dogs.db dogs dogs.json --truncate
+
+If the input is an empty JSON array (``[]``), ``--truncate`` will still delete the existing rows.
 
 You can add the ``--analyze`` option to run ``ANALYZE`` against the table after the rows have been inserted.
 

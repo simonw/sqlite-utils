@@ -11,6 +11,7 @@ import os
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
 from typing import (
+    IO,
     TYPE_CHECKING,
     Any,
     BinaryIO,
@@ -205,16 +206,18 @@ def decode_base64_values(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 class UpdateWrapper:
-    def __init__(self, wrapped: io.IOBase, update: Callable[[int], None]) -> None:
+    "Wraps a text stream, reporting the length of everything read from it"
+
+    def __init__(self, wrapped: IO[str], update: Callable[[int], None]) -> None:
         self._wrapped = wrapped
         self._update = update
 
-    def __iter__(self) -> Iterator[bytes]:
+    def __iter__(self) -> Iterator[str]:
         for line in self._wrapped:
             self._update(len(line))
             yield line
 
-    def read(self, size: int = -1) -> bytes:
+    def read(self, size: int = -1) -> str:
         data = self._wrapped.read(size)
         self._update(len(data))
         return data
@@ -222,8 +225,8 @@ class UpdateWrapper:
 
 @contextlib.contextmanager
 def file_progress(
-    file: io.IOBase, silent: bool = False, **kwargs: object
-) -> Generator[Union[io.IOBase, "UpdateWrapper"], None, None]:
+    file: IO[str], silent: bool = False, **kwargs: object
+) -> Generator[Union[IO[str], "UpdateWrapper"], None, None]:
     if silent:
         yield file
         return
@@ -236,7 +239,7 @@ def file_progress(
     if fileno == 0:  # 0 means stdin
         yield file
     else:
-        file_length = os.path.getsize(file.name)  # type: ignore
+        file_length = os.path.getsize(file.name)
         with click.progressbar(length=file_length, **kwargs) as bar:  # type: ignore
             yield UpdateWrapper(file, bar.update)
 
@@ -280,6 +283,12 @@ def _extra_key_strategy(
             raise RowError(f"Row {row} contained these extra values: {extras}")
         else:
             extras_value = row.pop(None)
+            if extras_key in row:
+                raise RowError(
+                    f"extras_key {extras_key!r} is already a column name, so the "
+                    f"extra values {extras_value} in row {row} cannot be stored "
+                    "under it. Use a different extras_key."
+                )
             row_out = cast(Row, row)
             row_out[extras_key] = cast(RowValue, extras_value)
             yield row_out
@@ -301,7 +310,7 @@ def rows_from_file(
         from sqlite_utils.utils import rows_from_file
         import io
 
-        rows, format = rows_from_file(io.StringIO("id,name\\n1,Cleo")))
+        rows, format = rows_from_file(io.BytesIO(b"id,name\\n1,Cleo"))
         print(list(rows), format)
         # Outputs [{'id': '1', 'name': 'Cleo'}] Format.CSV
 
@@ -325,6 +334,8 @@ def rows_from_file(
     You can instead ignore the extra data by passing ``ignore_extras=True``.
 
     Or pass ``extras_key="rest"`` to put those additional values in a list in a key called ``rest``.
+    If ``extras_key`` matches a column name in the header, a ``sqlite_utils.utils.RowError`` will be
+    raised for any row with extra values, rather than overwriting that column's value.
 
     :param fp: a file-like object containing binary data
     :param format: the format to use - omit this to detect the format
@@ -613,7 +624,9 @@ def hash_record(record: dict[str, Any], keys: Iterable[str] | None = None) -> st
     ).hexdigest()
 
 
-def dedupe_keys(keys: Iterable[str]) -> list[str]:
+def dedupe_keys(
+    keys: Iterable[str], *, normalize: Callable[[str], str] = str
+) -> list[str]:
     """
     Rename duplicates in a list of column names so every name is unique,
     by appending ``_2``, ``_3``... to later occurrences - skipping any
@@ -623,24 +636,26 @@ def dedupe_keys(keys: Iterable[str]) -> list[str]:
     column names would otherwise silently overwrite each other.
 
     :param keys: List of column names, possibly containing duplicates
+    :param normalize: Comparison key for detecting collisions without changing spelling
     """
     keys = list(keys)
-    taken = set(keys)
+    taken = set(map(normalize, keys))
     if len(taken) == len(keys):
         # No duplicates - the common case
         return keys
     seen: set = set()
     result = []
     for key in keys:
-        if key in seen:
-            new_key = key
-            suffix = 2
-            while new_key in seen or new_key in taken:
-                new_key = f"{key}_{suffix}"
-                suffix += 1
-            key = new_key
-        seen.add(key)
-        result.append(key)
+        candidate = key
+        comparison = normalize(candidate)
+        if comparison in seen:
+            for suffix in itertools.count(2):
+                candidate = f"{key}_{suffix}"
+                comparison = normalize(candidate)
+                if comparison not in taken and comparison not in seen:
+                    break
+        seen.add(comparison)
+        result.append(candidate)
     return result
 
 
@@ -660,3 +675,23 @@ def flatten(row: dict[str, Any]) -> dict[str, Any]:
     :param row: A Python dictionary, optionally with nested dictionaries
     """
     return dict(_flatten(row))
+
+
+def _register_db_for_cleanup(db):
+    """Register a database to be closed when the Click context is cleaned up."""
+    ctx = click.get_current_context(silent=True)
+    if ctx is None:
+        return
+    if "_databases_to_close" not in ctx.meta:
+        ctx.meta["_databases_to_close"] = []
+        ctx.call_on_close(lambda: _close_databases(ctx))
+    ctx.meta["_databases_to_close"].append(db)
+
+
+def _close_databases(ctx):
+    """Close all databases registered for cleanup."""
+    for db in ctx.meta.get("_databases_to_close", []):
+        try:
+            db.close()
+        except sqlite3.Error:
+            pass

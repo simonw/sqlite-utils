@@ -1169,6 +1169,31 @@ def test_insert_hash_id_columns(fresh_db, use_table_factory):
     assert dogs.count == 1
 
 
+@pytest.mark.parametrize("option_source", ["insert", "table", "create"])
+def test_hash_id_column_iterator(fresh_db, option_source):
+    columns = iter(["name"])
+    insert_kwargs = {}
+    if option_source == "table":
+        dogs = fresh_db.table("dogs", hash_id_columns=columns)
+    else:
+        dogs = fresh_db.table("dogs")
+        if option_source == "create":
+            dogs.create({"name": str, "age": int}, hash_id_columns=columns)
+        else:
+            insert_kwargs = {"hash_id_columns": columns}
+
+    records = [{"name": "Cleo", "age": 5}, {"name": "Pip", "age": 2}]
+    expected_ids = {hash_record(record, ["name"]) for record in records}
+    dogs.insert_all(records, batch_size=1, **insert_kwargs)
+    assert {row["id"] for row in dogs.rows} == expected_ids
+
+    if option_source != "insert":
+        record = {"name": "Cleo", "age": 6}
+        last_pk = dogs.insert(record, replace=True).last_pk
+        assert last_pk == hash_record(record, ["name"])
+        assert dogs.count == 2
+
+
 def test_vacuum(fresh_db):
     fresh_db.table("data").insert({"foo": "foo", "bar": "bar"})
     fresh_db.vacuum()
@@ -1822,3 +1847,20 @@ def test_insert_raw_numpy_scalars(fresh_db):
         ("integer", "real"),
         ("integer", "real"),
     ]
+
+
+@pytest.mark.parametrize("create_first", (False, True))
+def test_insert_numpy_booleans(fresh_db, create_first):
+    # https://github.com/simonw/sqlite-utils/issues/974
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("flags")
+    if create_first:
+        table.create({"enabled": bool})
+    table.insert({"enabled": np.bool_(True)})
+    table.insert_all([{"enabled": np.bool_(False)}])
+    assert table.columns_dict == {"enabled": int}
+    # Stored as integers, not as one-byte BLOBs
+    assert fresh_db.execute(
+        "select enabled, typeof(enabled) from flags order by rowid"
+    ).fetchall() == [(1, "integer"), (0, "integer")]
+    assert table.count_where("enabled = 1") == 1

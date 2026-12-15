@@ -5,6 +5,7 @@ from click.testing import CliRunner
 
 import sqlite_utils
 import sqlite_utils.cli
+import sqlite_utils.cli_migrations
 
 TWO_MIGRATIONS = """
 from sqlite_utils import Migrations
@@ -124,7 +125,7 @@ def test_list_same_migration_names_in_different_sets(capsys):
     db = sqlite_utils.Database(memory=True)
     applied.apply(db)
 
-    sqlite_utils.cli._display_migration_list(db, [applied, pending])
+    sqlite_utils.cli_migrations._display_migration_list(db, [applied, pending])
 
     output = capsys.readouterr().out
     assert (
@@ -506,3 +507,144 @@ def test_list_with_legacy_class_is_read_only(tmpdir):
     db2 = sqlite_utils.Database(db_path)
     assert "_sqlite_migrations" not in db2.table_names()
     db2.close()
+
+
+@pytest.fixture
+def project_with_ignored_directories(tmp_path):
+    # Only app/migrations.py belongs to the project
+    root = tmp_path / ".project"  # A dot in the root itself is not skipped
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "migrations.py").write_text(TWO_MIGRATIONS, "utf-8")
+    ignored = [
+        ".venv/lib/python3.12/site-packages/pkg",
+        ".git/hooks",
+        "node_modules/pkg",
+        "app/node_modules/pkg",
+        "app/.hidden",
+        "venv/lib/python3.12/site-packages/pkg",
+    ]
+    for directory in ignored:
+        (root / directory).mkdir(parents=True)
+        # Would fail to load if it were found
+        (root / directory / "migrations.py").write_text("raise Exception('no')")
+    (root / "venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    return root
+
+
+def test_find_migration_files_skips_ignored_directories(
+    project_with_ignored_directories, monkeypatch
+):
+    root = project_with_ignored_directories
+    expected = [root / "app" / "migrations.py"]
+    assert sqlite_utils.cli_migrations._find_migration_files([str(root)]) == expected
+    monkeypatch.chdir(root)
+    assert sqlite_utils.cli_migrations._find_migration_files([]) == expected
+
+
+def test_find_migration_files_explicit_ignored_directory(
+    project_with_ignored_directories,
+):
+    # Naming a skipped directory explicitly searches it
+    root = project_with_ignored_directories
+    assert sqlite_utils.cli_migrations._find_migration_files(
+        [str(root / "node_modules")]
+    ) == [root / "node_modules" / "pkg" / "migrations.py"]
+
+
+def test_migrate_skips_ignored_directories(
+    project_with_ignored_directories, monkeypatch
+):
+    root = project_with_ignored_directories
+    monkeypatch.chdir(root)
+    result = CliRunner().invoke(sqlite_utils.cli.cli, ["migrate", "data.db"])
+    assert result.exit_code == 0, result.output
+    db = sqlite_utils.Database(root / "data.db")
+    assert {"foo", "bar"} <= set(db.table_names())
+    db.close()
+
+
+BOM_MIGRATIONS_SOURCE = (
+    "from sqlite_utils import Migrations\n"
+    'm = Migrations("app")\n'
+    "@m()\n"
+    "def first(db):\n"
+    '    db["one"].insert({"id": 1})\n'
+)
+
+
+@pytest.mark.parametrize("newline", ("\n", "\r\n"))
+def test_migrate_file_with_bom(tmpdir, newline):
+    path = pathlib.Path(tmpdir) / "migrations.py"
+    path.write_bytes(
+        b"\xef\xbb\xbf" + BOM_MIGRATIONS_SOURCE.replace("\n", newline).encode("utf-8")
+    )
+    db_path = str(pathlib.Path(tmpdir) / "test.db")
+    runner = CliRunner()
+    result = runner.invoke(
+        sqlite_utils.cli.cli, ["migrate", db_path, str(path), "--list"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Migrations for: app" in result.output
+    assert "first" in result.output
+    result = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(path)])
+    assert result.exit_code == 0, result.output
+    db = sqlite_utils.Database(db_path)
+    assert "one" in db.table_names()
+    db.close()
+
+
+@pytest.mark.parametrize("newline", ("\n", "\r\n"))
+def test_create_migration_file_with_bom(tmpdir, newline):
+    path = pathlib.Path(tmpdir) / "migrations.py"
+    path.write_bytes(
+        b"\xef\xbb\xbf"
+        + BOM_MIGRATIONS_SOURCE.replace("\n", newline).encode("utf-8").rstrip()
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        sqlite_utils.cli.cli,
+        ["create-migration", "next_step", "--file", str(path)],
+    )
+    assert result.exit_code == 0, result.output
+    data = path.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbffrom sqlite_utils")
+    assert b"\xef\xbb\xbf" not in data[3:]
+    assert b"def next_step" in data
+    if newline == "\r\n":
+        assert b"\n" not in data.replace(b"\r\n", b"")
+
+
+def test_stop_before_applied_migration_multiple_sets_does_not_apply_earlier(tmpdir):
+    root = pathlib.Path(tmpdir)
+    for name in ("a", "b"):
+        (root / f"{name}.py").write_text(
+            "from sqlite_utils import Migrations\n"
+            f'migrations = Migrations("{name}")\n'
+            "@migrations()\n"
+            "def first(db):\n"
+            f'    db.table("{name}").insert({{"value": 1}})\n',
+            "utf-8",
+        )
+    db_path = str(root / "test.db")
+    runner = CliRunner()
+    # Apply set b first
+    seed = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(root / "b.py")])
+    assert seed.exit_code == 0
+    # Now migrate both a and b with --stop-before b:first (which is already applied).
+    # This must error and must NOT apply set a.
+    result = runner.invoke(
+        sqlite_utils.cli.cli,
+        [
+            "migrate",
+            db_path,
+            str(root / "a.py"),
+            str(root / "b.py"),
+            "--stop-before",
+            "b:first",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "already been applied" in result.output
+    db = sqlite_utils.Database(db_path)
+    assert not db.table("a").exists()
+    db.close()
