@@ -104,3 +104,22 @@ def test_register_function_replace(fresh_db):
         return "two"
 
     assert "two" == fresh_db.execute("select one()").fetchone()[0]
+
+
+def test_unregister_function(fresh_db):
+    fresh_db.register_function(lambda x: x + 1, name="increment")
+    fresh_db.register_function(lambda x, y: x + y, name="increment")
+    assert fresh_db.execute("select increment(10)").fetchone()[0] == 11
+    fresh_db.unregister_function("increment", 1)
+    fresh_db.unregister_function("increment", 1)
+    with pytest.raises(sqlite3.OperationalError):
+        fresh_db.execute("select increment(10)").fetchone()
+    assert fresh_db.execute("select increment(10, 5)").fetchone()[0] == 15
+    fresh_db.register_function(lambda x: x + 2, name="increment")
+    assert fresh_db.execute("select increment(10)").fetchone()[0] == 12
+
+
+def test_unregister_ignores_external_function(fresh_db):
+    fresh_db.conn.create_function("external", 0, lambda: 42)
+    fresh_db.unregister_function("external", 0)
+    assert fresh_db.execute("select external()").fetchone()[0] == 42
