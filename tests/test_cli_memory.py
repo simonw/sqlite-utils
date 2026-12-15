@@ -91,18 +91,19 @@ def test_memory_json(tmpdir, use_stdin):
 
 
 @pytest.mark.parametrize("use_stdin", (True, False))
-def test_memory_json_nl(tmpdir, use_stdin):
+@pytest.mark.parametrize("suffix", (":nl", ""))
+def test_memory_json_nl(tmpdir, use_stdin, suffix):
     data = '{"name": "Bants"}\n\n{"name": "Dori"}'
     if use_stdin:
         input = data
-        path = "stdin:nl"
+        path = "stdin" + suffix
         sql_from = "stdin"
     else:
         input = None
         path = str(tmpdir / "chickens.json")
         with open(path, "w") as fp:
             fp.write(data)
-        path = path + ":nl"
+        path = path + suffix
         sql_from = "chickens"
     result = CliRunner().invoke(
         cli.cli,
