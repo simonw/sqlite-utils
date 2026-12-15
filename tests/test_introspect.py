@@ -484,6 +484,15 @@ def test_table_default_values(fresh_db, value):
     assert default_values == {"value": value}
 
 
+@pytest.mark.parametrize("prefix", ("x", "X"))
+@pytest.mark.parametrize("value", (b"", b"\x00\xff"))
+def test_table_default_values_blob_literal(fresh_db, prefix, value):
+    fresh_db.execute(f"create table t (payload blob default {prefix}'{value.hex()}')")
+    fresh_db.execute("insert into t default values")
+    assert fresh_db.table("t").default_values == {"payload": value}
+    assert list(fresh_db.table("t").rows) == [{"payload": value}]
+
+
 def test_table_default_values_escaped_quotes(fresh_db):
     # SQLite stores string defaults with single quotes doubled, so
     # introspection needs to unescape them again
