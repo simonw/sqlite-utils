@@ -785,7 +785,7 @@ You can directly create a new table without inserting any data into it using the
 
 The first argument here is a dictionary specifying the columns you would like to create. Each column is paired with a Python type indicating the type of column. See :ref:`python_api_add_column` for full details on how these types work.
 
-This method takes optional arguments ``pk=``, ``column_order=``, ``foreign_keys=``, ``not_null=set()`` and ``defaults=dict()`` - explained below.
+This method takes optional arguments ``pk=``, ``column_order=``, ``foreign_keys=``, ``not_null=set()``, ``defaults=dict()`` and ``indexes=`` - explained below.
 
 A ``sqlite_utils.utils.sqlite3.OperationalError`` will be raised if a table of that name already exists.
 
@@ -817,7 +817,7 @@ The ``transform=True`` option will update the table schema if any of the followi
 - The order of the columns, defined using ``column_order=``
 - The ``not_null=`` or ``defaults=`` arguments
 
-Changes to ``foreign_keys=`` are not currently detected and applied by ``transform=True``.
+Changes to ``foreign_keys=`` and ``indexes=`` are not currently detected and applied by ``transform=True``.
 
 You can pass ``strict=True`` to create a table in ``STRICT`` mode:
 
@@ -979,7 +979,7 @@ You can set default values for these methods by accessing the table through the 
     # Now you can call .insert() like so:
     table.insert({"id": 1, "name": "Tracy", "score": 5})
 
-The configuration options that can be specified in this way are ``pk``, ``foreign_keys``, ``column_order``, ``not_null``, ``defaults``, ``batch_size``, ``hash_id``, ``hash_id_columns``, ``alter``, ``ignore``, ``replace``, ``extracts``, ``conversions``, ``columns``, ``strict``. These are all documented below.
+The configuration options that can be specified in this way are ``pk``, ``foreign_keys``, ``column_order``, ``not_null``, ``defaults``, ``batch_size``, ``hash_id``, ``hash_id_columns``, ``alter``, ``ignore``, ``replace``, ``extracts``, ``conversions``, ``columns``, ``strict``, ``indexes``. These are all documented below.
 
 .. _python_api_defaults_not_null:
 
@@ -1026,6 +1026,36 @@ Here's an example that uses these features:
 
 .. note::
     In the CLI: :ref:`sqlite-utils insert --not-null and --default <cli_defaults_not_null>`
+
+.. _python_api_create_table_indexes:
+
+Creating indexes along with a table
+-----------------------------------
+
+The methods that can cause a table to be created also take an optional ``indexes=`` argument, listing indexes that should be created at the same time as the table. These indexes are only created if the table does not exist yet, so you can pass the same argument every time code like this runs in a loop:
+
+.. code-block:: python
+
+    db.table("dogs").insert(
+        {"name": "Cleo", "species": "Mutt", "hobbies": "Raiding picnics"},
+        indexes=[("name", "species"), "hobbies"],
+    )
+
+Each item in the list is either a column name, for an index on that column, or a tuple of column names, for a compound index across those columns. The example above creates two indexes called ``idx_dogs_name_species`` and ``idx_dogs_hobbies``, named in the same way as indexes created by :ref:`table.create_index() <python_api_create_index>`.
+
+The methods that take this argument are:
+
+* ``db.create_table(...)``
+* ``table.create(...)``
+* ``table.insert(...)``
+* ``table.insert_all(...)``
+* ``table.upsert(...)``
+* ``table.upsert_all(...)``
+* ``table.lookup(...)``
+
+A ``sqlite_utils.db.InvalidColumns`` exception will be raised if an index refers to a column that the new table does not have. If an index cannot be created, the table is not created either, and any existing table that ``replace=True`` would have dropped is kept.
+
+Tables that already exist are left unchanged, including when ``.create()`` is called with ``ignore=True``, ``if_not_exists=True`` or ``transform=True``. Use :ref:`table.create_index() <python_api_create_index>` to add an index to an existing table.
 
 .. _python_api_rename_table:
 
@@ -1388,6 +1418,7 @@ The first time this is called the record will be created for ``name="Palm"``. An
 - ``conversions``
 - ``columns``
 - ``strict``
+- ``indexes``
 
 .. _python_api_extracts:
 
