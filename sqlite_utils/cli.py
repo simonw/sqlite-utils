@@ -2961,6 +2961,14 @@ def extract(
 @click.option("--alter", is_flag=True, help="Alter table to add missing columns")
 @click.option("--replace", is_flag=True, help="Replace files with matching primary key")
 @click.option("--upsert", is_flag=True, help="Upsert files with matching primary key")
+@click.option(
+    "-a",
+    "--add",
+    multiple=True,
+    type=(str, str),
+    metavar="COLUMN JSON",
+    help="Add a constant JSON value to every row. Can be repeated.",
+)
 @click.option("--name", type=str, help="File name to use")
 @click.option("--text", is_flag=True, help="Store file content as TEXT, not BLOB")
 @click.option(
@@ -2975,6 +2983,7 @@ def insert_files(
     table,
     file_or_dir,
     column,
+    add,
     pks,
     alter,
     replace,
@@ -3007,6 +3016,21 @@ def insert_files(
             column = ["path:path", "content:content", "size:size"]
         if not pks:
             pks = ["path"]
+
+    constants = {}
+    names = {col.rsplit(":", 1)[0].lower() for col in column}
+    for key, raw in add:
+        if not key or key.lower() in names:
+            raise click.BadParameter(
+                f"Expected a new column name, got {key!r}", param_hint="--add"
+            )
+        names.add(key.lower())
+        try:
+            constants[key] = json.loads(raw)
+        except json.JSONDecodeError as ex:
+            raise click.BadParameter(
+                f"Invalid JSON for {key!r}: {ex.msg}", param_hint="--add"
+            )
 
     def yield_paths_and_relative_paths():
         for f_or_d in file_or_dir:
@@ -3071,6 +3095,7 @@ def insert_files(
                     # Special case for --name
                     if coltype == "name" and name:
                         row[colname] = name
+                row.update(constants)
                 yield row
 
         db = sqlite_utils.Database(path)
