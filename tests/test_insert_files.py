@@ -2,6 +2,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import zlib
 
 import pytest
 from click.testing import CliRunner
@@ -204,3 +205,37 @@ def test_insert_files_bad_text_encoding_error():
         assert result.output.strip().startswith(
             f"Error: Could not read file '{latin.resolve()!s}' as text"
         )
+
+
+@pytest.mark.parametrize("stdin", [False, True])
+@pytest.mark.parametrize("data", [b"", b"abc", bytes(range(256)), b"abc" * 1000])
+def test_insert_sqlar_content(tmp_path, stdin, data):
+    path = tmp_path / "input.bin"
+    path.write_bytes(data)
+    db_path = str(tmp_path / "archive.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert-files",
+            db_path,
+            "sqlar",
+            "-" if stdin else str(path),
+            "-c",
+            "sz:size",
+            "-c",
+            "data:content_sqlar",
+            "-c",
+            "content",
+        ],
+        input=data if stdin else None,
+    )
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        row = next(db.table("sqlar").rows)
+    assert row["sz"] == len(data)
+    assert row["content"] == data
+    if len(zlib.compress(data)) < len(data):
+        assert len(row["data"]) < row["sz"]
+        assert zlib.decompress(row["data"]) == data
+    else:
+        assert row["data"] == data

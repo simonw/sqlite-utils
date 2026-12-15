@@ -11,6 +11,7 @@ import pdb  # noqa: T100
 import string
 import sys
 import textwrap
+import zlib
 from datetime import datetime, timezone
 from runpy import run_module
 from typing import Any
@@ -3045,6 +3046,9 @@ def insert_files(
                         "name": lambda p: name or "-",
                         "path": lambda p: name or "-",
                         "content": lambda p, data=stdin_data: data,
+                        "content_sqlar": lambda p, data=stdin_data: _sqlar_content(
+                            data
+                        ),
                         "content_text": lambda p, data=stdin_data: data.decode(
                             encoding or "utf-8"
                         ),
@@ -3547,6 +3551,12 @@ class UnicodeDecodeErrorForPath(Exception):
         self.path = path
 
 
+def _sqlar_content(data: bytes) -> bytes:
+    """SQLite archives store the original bytes if compression saves no space."""
+    compressed = zlib.compress(data)
+    return compressed if len(compressed) < len(data) else data
+
+
 FILE_COLUMNS = {
     "name": lambda p: p.name,
     "path": lambda p: str(p),
@@ -3555,6 +3565,7 @@ FILE_COLUMNS = {
     "md5": lambda p: hashlib.md5(p.resolve().read_bytes()).hexdigest(),
     "mode": lambda p: p.stat().st_mode,
     "content": lambda p: p.resolve().read_bytes(),
+    "content_sqlar": lambda p: _sqlar_content(p.resolve().read_bytes()),
     "mtime": lambda p: p.stat().st_mtime,
     "ctime": lambda p: p.stat().st_ctime,
     "mtime_int": lambda p: int(p.stat().st_mtime),
