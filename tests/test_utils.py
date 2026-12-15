@@ -1,5 +1,7 @@
 import csv
+import hashlib
 import io
+import json
 
 import pytest
 
@@ -53,6 +55,21 @@ def test_hash_record():
     assert (
         utils.hash_record({"name": "Cleo", "twitter": "CleoPaws", "age": 7}) != expected
     )
+
+
+def test_hash_record_key_order():
+    expected = hashlib.sha1(
+        json.dumps(
+            {"name": "Cleo", "twitter": "CleoPaws"},
+            separators=(",", ":"),
+            sort_keys=True,
+            default=repr,
+        ).encode("utf8")
+    ).hexdigest()
+    assert utils.hash_record({"twitter": "CleoPaws", "name": "Cleo"}) == expected
+    assert utils.hash_record(
+        {"twitter": "CleoPaws", "name": "Cleo"}
+    ) == utils.hash_record({"name": "Cleo", "twitter": "CleoPaws"})
 
 
 def test_maximize_csv_field_size_limit():
