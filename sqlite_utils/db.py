@@ -848,6 +848,19 @@ class Database:
             register(fn)
             return None
 
+    def unregister_function(self, name: str, arity: int) -> None:
+        """
+        Remove a scalar function previously registered with :meth:`register_function`.
+        Other overloads with the same name are left alone.
+
+        :param name: SQL name used during registration
+        :param arity: Number of arguments accepted by the function
+        """
+        key = (name, arity)
+        if key in self._registered_functions:
+            self.conn.create_function(name, arity, None)
+            self._registered_functions.remove(key)
+
     def register_fts4_bm25(self) -> None:
         "Register the ``rank_bm25(match_info)`` function used for calculating relevance with SQLite FTS4."
         self.register_function(rank_bm25, deterministic=True, replace=True)

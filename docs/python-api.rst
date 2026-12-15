@@ -3406,6 +3406,22 @@ If you want to deliberately replace the registered function with a new implement
     def reverse_string(s):
         return s[::-1]
 
+If you only need a function during a migration, remove it afterwards
+with ``db.unregister_function(name, arity)``. Use the registered SQL name
+and number of arguments:
+
+.. code-block:: python
+
+    db.register_function(reverse_string, name="rev")
+    try:
+        db.execute("update words set backwards = rev(word)")
+    finally:
+        db.unregister_function("rev", 1)
+
+This only affects functions registered through this database instance.
+An unknown name or argument count is ignored. You can register a new
+implementation afterwards without specifying ``replace=True``.
+
 Exceptions that occur inside a user-defined function default to returning the following error::
 
     Unexpected error: user-defined function raised exception
