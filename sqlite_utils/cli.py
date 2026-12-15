@@ -971,6 +971,13 @@ def reset_counts(path, load_extension):
 
 _import_options = (
     click.option(
+        "--ignore-extras", is_flag=True, help="Discard surplus CSV or TSV fields."
+    ),
+    click.option(
+        "--extras-key",
+        help="Store surplus CSV or TSV fields as a JSON array in this column.",
+    ),
+    click.option(
         "--flatten",
         is_flag=True,
         help='Flatten nested JSON objects, so {"a": {"b": 1}} becomes {"a_b": 1}',
@@ -1132,6 +1139,8 @@ def insert_upsert_implementation(
     bulk_sql=None,
     functions=None,
     strict=False,
+    extras_key=None,
+    ignore_extras=False,
     code=None,
 ):
     db = sqlite_utils.Database(path)
@@ -1230,6 +1239,8 @@ def insert_upsert_implementation(
                 text,
                 convert,
                 sniff,
+                extras_key,
+                ignore_extras,
                 no_headers,
                 delimiter,
                 quotechar,
@@ -1253,6 +1264,15 @@ def insert_upsert_implementation(
         raise click.ClickException("Use just one of --nl, --csv or --tsv")
     if (csv or tsv) and flatten:
         raise click.ClickException("--flatten cannot be used with --csv or --tsv")
+    if extras_key is not None or ignore_extras:
+        if not (csv or tsv):
+            raise click.ClickException(
+                "--extras-key and --ignore-extras require CSV or TSV input"
+            )
+        if extras_key is not None and ignore_extras:
+            raise click.ClickException(
+                "Use only one of --extras-key and --ignore-extras"
+            )
     if empty_null and not (csv or tsv):
         raise click.ClickException("--empty-null can only be used with --csv or --tsv")
     if encoding and not (csv or tsv):
@@ -1297,13 +1317,26 @@ def insert_upsert_implementation(
                 reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
-            if empty_null:
-                docs = (
-                    dict(zip(headers, [None if cell == "" else cell for cell in row]))
-                    for row in reader
+            if extras_key is not None and (
+                not extras_key or extras_key.lower() in {h.lower() for h in headers}
+            ):
+                raise click.ClickException(
+                    "--extras-key must be a new, non-empty column name"
                 )
-            else:
-                docs = (dict(zip(headers, row)) for row in reader)
+
+            def csv_docs():
+                for row in reader:
+                    if empty_null:
+                        row = [None if cell == "" else cell for cell in row]
+                    doc = dict(zip(headers, row))
+                    if extras_key is not None:
+                        # Keep a stable set of columns even if overflow starts in a later batch.
+                        doc[extras_key] = json.dumps(
+                            row[len(headers) :], ensure_ascii=False
+                        )
+                    yield doc
+
+            docs = csv_docs()
             # Type detection is the default, unless --no-detect-types is passed
             if not no_detect_types:
                 tracker = TypeTracker()
@@ -1420,6 +1453,8 @@ def insert(
     delimiter,
     quotechar,
     sniff,
+    extras_key,
+    ignore_extras,
     no_headers,
     encoding,
     batch_size,
@@ -1517,6 +1552,8 @@ def insert(
             encoding,
             batch_size,
             stop_after,
+            extras_key=extras_key,
+            ignore_extras=ignore_extras,
             alter=alter,
             upsert=False,
             ignore=ignore,
@@ -1558,6 +1595,8 @@ def upsert(
     delimiter,
     quotechar,
     sniff,
+    extras_key,
+    ignore_extras,
     no_headers,
     encoding,
     alter,
@@ -1610,6 +1649,8 @@ def upsert(
             encoding,
             batch_size,
             stop_after,
+            extras_key=extras_key,
+            ignore_extras=ignore_extras,
             alter=alter,
             upsert=True,
             not_null=not_null,
@@ -1656,6 +1697,8 @@ def bulk(
     delimiter,
     quotechar,
     sniff,
+    extras_key,
+    ignore_extras,
     no_headers,
     encoding,
     load_extension,
@@ -1693,6 +1736,8 @@ def bulk(
             sniff=sniff,
             no_headers=no_headers,
             encoding=encoding,
+            extras_key=extras_key,
+            ignore_extras=ignore_extras,
             batch_size=batch_size,
             stop_after=None,
             alter=False,
