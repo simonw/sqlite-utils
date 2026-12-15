@@ -903,6 +903,37 @@ def _quote_replacement(original: str, replacement: str) -> str:
     return '"{}"'.format(replacement.replace('"', '""'))
 
 
+def strip_check_table_qualifier(expression: str, table: str) -> str:
+    """Remove ``table.`` (and ``schema.table.``) qualifiers from a CHECK expression.
+
+    A CHECK constraint can only refer to columns of its own table, so
+    ``t.a > 0`` means the same as ``a > 0``. The qualified form stops working
+    once the table is rebuilt under another name, as ``transform()`` does.
+    """
+    tokens = _meaningful(_lex(expression))
+    folded = _ascii_fold(table)
+    edits: list[tuple[int, int]] = []
+    for index, token in enumerate(tokens):
+        if token.kind not in ("word", "identifier"):
+            continue
+        if _ascii_fold(_unquote(token.text)) != folded:
+            continue
+        # Must be followed by ".column", and must not itself be a schema name
+        # (schema.table.column), which is followed by ".table."
+        if index + 2 >= len(tokens) or tokens[index + 1].text != ".":
+            continue
+        if index + 3 < len(tokens) and tokens[index + 3].text == ".":
+            continue
+        start = token.start
+        # Drop a schema qualifier in front of the table name too
+        if index >= 2 and tokens[index - 1].text == ".":
+            start = tokens[index - 2].start
+        edits.append((start, tokens[index + 1].end))
+    for start, end in reversed(edits):
+        expression = expression[:start] + expression[end:]
+    return expression
+
+
 def rewrite_check_expression(expression: str, rename: dict[str, str]) -> str:
     """Rewrite column identifiers in a CHECK expression, preserving trivia."""
     if not rename:
