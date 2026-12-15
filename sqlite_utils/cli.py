@@ -2110,6 +2110,43 @@ def query(
     )
 
 
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _identifier_key(name):
+    "Compare names the way SQLite compares identifiers: ASCII case-insensitively."
+    return name.translate(_ASCII_LOWER)
+
+
+def _check_memory_input_names(paths, names):
+    "Refuse inputs where a file name and a positional alias mean different tables."
+    conflicts = []
+    for owner, name in enumerate(names):
+        key = _identifier_key(name)
+        for index in range(len(names)):
+            if index == owner:
+                continue
+            aliases = ["t{}".format(index + 1)]
+            if index == 0:
+                aliases.append("t")
+            for alias in aliases:
+                if _identifier_key(alias) == key:
+                    conflicts.append((name, owner, index, alias))
+    if not conflicts:
+        return
+    raise click.ClickException(
+        "Ambiguous input name{}: {}. Rename one of the files so each name refers to a single input.".format(
+            "s" if len(conflicts) > 1 else "",
+            "; ".join(
+                '"{}" is the table for {} and also the {} alias for {}'.format(
+                    name, paths[owner], alias, paths[index]
+                )
+                for name, owner, index, alias in conflicts
+            ),
+        )
+    )
+
+
 @cli.command()
 @click.argument(
     "paths",
@@ -2240,8 +2277,8 @@ def memory(
         for path, _ in inputs
     )
     # SQLite folds ASCII letters only when comparing identifiers.
-    ascii_lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
-    table_names = dedupe_keys(stems, normalize=lambda stem: stem.translate(ascii_lower))
+    table_names = dedupe_keys(stems, normalize=_identifier_key)
+    _check_memory_input_names([path for path, _ in inputs], table_names)
     for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
         should_close_fp = path not in ("-", "stdin")
         fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer

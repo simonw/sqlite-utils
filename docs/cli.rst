@@ -539,6 +539,15 @@ If two files have the same name they will be assigned a numeric suffix:
 
 Table names that differ only in ASCII letter case also receive a suffix. Suffixes skip names used by other inputs. For example, with inputs named ``data.csv``, ``data.json`` and ``data_2.csv``, the tables are ``data``, ``data_3`` and ``data_2`` respectively.
 
+File names and the ``t``, ``t1``, ``t2`` aliases share one namespace. If a file is named like an alias that refers to a different input the command stops with an error, because the same name cannot mean both:
+
+.. code-block:: bash
+
+    sqlite-utils memory t2.csv other.csv "select * from t2"
+    Error: Ambiguous input name: "t2" is the table for t2.csv and also the t2 alias for other.csv. Rename one of the files so each name refers to a single input.
+
+A file whose name matches its own alias is fine, so ``sqlite-utils memory t2.csv "select * from t2"`` works, and so does ``sqlite-utils memory other.csv t2.csv "select * from t2"``.
+
 To read from standard input, use either ``-`` or ``stdin`` as the filename - then use ``stdin`` or ``t`` or ``t1`` as the table name:
 
 .. code-block:: bash
