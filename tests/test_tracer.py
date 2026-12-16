@@ -21,6 +21,8 @@ def test_tracer():
         ('CREATE TABLE "dogs" (\n   "name" TEXT\n);\n        ', None),
         ("select name from sqlite_master where type = 'view'", None),
         ('INSERT INTO "dogs" ("name") VALUES (?)', ["Cleopaws"]),
+        ("select name from sqlite_master where type = 'table'", None),
+        ('PRAGMA table_info("dogs")', None),
         (
             'CREATE VIRTUAL TABLE "dogs_fts" USING FTS5 (\n    "name",\n    content="dogs"\n)',
             None,
