@@ -1864,3 +1864,58 @@ def test_insert_numpy_booleans(fresh_db, create_first):
         "select enabled, typeof(enabled) from flags order by rowid"
     ).fetchall() == [(1, "integer"), (0, "integer")]
     assert table.count_where("enabled = 1") == 1
+
+
+@pytest.mark.parametrize("create_first", (False, True))
+def test_insert_numpy_strings(fresh_db, create_first):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("strings")
+    if create_first:
+        table.create({"name": str})
+    table.insert({"name": np.str_("hello")})
+    table.insert_all([{"name": np.str_("world")}])
+    assert table.columns_dict == {"name": str}
+    # Stored as text, and not rejected by the type mapping
+    assert fresh_db.execute(
+        "select name, typeof(name) from strings order by rowid"
+    ).fetchall() == [("hello", "text"), ("world", "text")]
+
+
+def test_insert_numpy_bytes(fresh_db):
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("blobs")
+    table.insert({"data": np.bytes_(b"\x00\x01")})
+    assert table.columns_dict == {"data": bytes}
+    assert fresh_db.execute("select data, typeof(data) from blobs").fetchall() == [
+        (b"\x00\x01", "blob")
+    ]
+
+
+def test_insert_str_enum(fresh_db):
+    # Enum members are subclasses of their mixin, so they take its column type
+    import enum
+
+    class Color(enum.StrEnum):
+        RED = "red"
+
+    table = fresh_db.table("paint")
+    table.insert({"color": Color.RED})
+    table.insert_all([{"color": Color.RED}])
+    assert table.columns_dict == {"color": str}
+    assert fresh_db.execute(
+        "select color, typeof(color) from paint order by rowid"
+    ).fetchall() == [("red", "text"), ("red", "text")]
+
+
+def test_insert_int_enum(fresh_db):
+    import enum
+
+    class Level(enum.IntEnum):
+        LOW = 1
+
+    table = fresh_db.table("levels")
+    table.insert({"level": Level.LOW})
+    assert table.columns_dict == {"level": int}
+    assert fresh_db.execute("select level, typeof(level) from levels").fetchall() == [
+        (1, "integer")
+    ]
