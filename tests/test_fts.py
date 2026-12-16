@@ -3,6 +3,7 @@ from unittest.mock import ANY
 import pytest
 
 from sqlite_utils import Database
+from sqlite_utils.db import InvalidColumns, NoTable
 from sqlite_utils.utils import sqlite3
 
 search_records = [
@@ -925,3 +926,66 @@ def test_enable_fts_cli_on_view_errors(tmpdir):
     result = CliRunner().invoke(cli_module.cli, ["enable-fts", db_path, "v", "text"])
     assert result.exit_code == 1
     assert result.output.strip() == "Error: Table v is actually a view"
+
+
+def test_enable_fts_missing_table_creates_nothing(fresh_db):
+    with pytest.raises(NoTable):
+        fresh_db.table("missing").enable_fts(["text"])
+    assert fresh_db.table_names() == []
+
+
+@pytest.mark.parametrize("fts_version", ("FTS4", "FTS5"))
+def test_enable_fts_invalid_column(fresh_db, fts_version):
+    # SQLite reads a quoted name that matches no column as a string literal,
+    # so without the check this indexed the text "txt" for every row
+    table = fresh_db.table("searchable")
+    table.insert_all(search_records)
+    with pytest.raises(InvalidColumns, match=r"\['txt'\]"):
+        table.enable_fts(["txt", "country"], fts_version=fts_version)
+    assert fresh_db.table_names() == ["searchable"]
+    assert table.detect_fts() is None
+
+
+def test_enable_fts_replace_invalid_column_keeps_existing_index(fresh_db):
+    table = fresh_db.table("searchable")
+    table.insert_all(search_records)
+    table.enable_fts(["text"], create_triggers=True)
+    with pytest.raises(InvalidColumns):
+        table.enable_fts(["txt"], create_triggers=True, replace=True)
+    assert table.detect_fts() == "searchable_fts"
+    assert [row["country"] for row in table.search("tanuki")] == ["Japan"]
+
+
+def test_enable_fts_columns_are_case_insensitive(fresh_db):
+    table = fresh_db.table("searchable")
+    table.insert_all(search_records)
+    table.enable_fts(["TEXT"])
+    assert [row["country"] for row in table.search("tanuki")] == ["Japan"]
+
+
+@pytest.mark.parametrize(
+    "table,column,expected",
+    (
+        ("missing", "text", "Error: Table missing does not exist"),
+        (
+            "t",
+            "txt",
+            "Error: Invalid columns ['txt'] for table with columns ['text']",
+        ),
+    ),
+)
+def test_enable_fts_cli_missing_table_or_column_errors(tmpdir, table, column, expected):
+    db_path = str(tmpdir / "test.db")
+    db = Database(db_path)
+    db.table("t").insert({"text": "hello"})
+    db.close()
+    from click.testing import CliRunner
+
+    from sqlite_utils import cli as cli_module
+
+    result = CliRunner().invoke(cli_module.cli, ["enable-fts", db_path, table, column])
+    assert result.exit_code == 1
+    assert result.output.strip() == expected
+    db = Database(db_path)
+    assert db.table_names() == ["t"]
+    db.close()

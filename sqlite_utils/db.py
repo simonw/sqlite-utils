@@ -3885,6 +3885,20 @@ class Table(Queryable):
                 # Table with correct configuration already exists
                 return self
 
+        # Check before dropping or creating anything: populating the index
+        # would fail for a missing table and leave the new FTS table behind,
+        # and SQLite reads a quoted name that matches no column as a string
+        # literal, so a misspelled column would index its own name
+        columns_dict = self.columns_dict  # empty if the table doesn't exist
+        if not columns_dict:
+            raise NoTable(f"Table {self.name} does not exist")
+        invalid = [
+            c for c in columns if resolve_casing(c, columns_dict) not in columns_dict
+        ]
+        if invalid:
+            raise InvalidColumns(
+                f"Invalid columns {invalid} for table with columns {list(columns_dict)}"
+            )
         if should_recreate:
             self.disable_fts()
 
