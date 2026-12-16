@@ -1864,3 +1864,33 @@ def test_insert_numpy_bytes(fresh_db):
     assert fresh_db.execute("select data, typeof(data) from blobs").fetchall() == [
         (b"\x00\x01", "blob")
     ]
+
+
+def test_insert_str_enum(fresh_db):
+    # Enum members are subclasses of their mixin, so they take its column type
+    import enum
+
+    class Color(enum.StrEnum):
+        RED = "red"
+
+    table = fresh_db.table("paint")
+    table.insert({"color": Color.RED})
+    table.insert_all([{"color": Color.RED}])
+    assert table.columns_dict == {"color": str}
+    assert fresh_db.execute(
+        "select color, typeof(color) from paint order by rowid"
+    ).fetchall() == [("red", "text"), ("red", "text")]
+
+
+def test_insert_int_enum(fresh_db):
+    import enum
+
+    class Level(enum.IntEnum):
+        LOW = 1
+
+    table = fresh_db.table("levels")
+    table.insert({"level": Level.LOW})
+    assert table.columns_dict == {"level": int}
+    assert fresh_db.execute("select level, typeof(level) from levels").fetchall() == [
+        (1, "integer")
+    ]
