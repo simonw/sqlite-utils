@@ -398,9 +398,12 @@ def rebuild_fts(path, tables, load_extension):
     _load_extensions(db, load_extension)
     if not tables:
         tables = db.table_names(fts4=True) + db.table_names(fts5=True)
-    with db.conn:
-        for table in tables:
-            db.table(table).rebuild_fts()
+    try:
+        with db.conn:
+            for table in tables:
+                db.table(table).rebuild_fts()
+    except OperationalError as ex:
+        raise click.ClickException(str(ex))
 
 
 @cli.command()
@@ -847,7 +850,10 @@ def populate_fts(path, table, column, load_extension):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    db.table(table).populate_fts(column)
+    try:
+        db.table(table).populate_fts(column)
+    except OperationalError as ex:
+        raise click.ClickException(str(ex))
 
 
 @cli.command(name="disable-fts")

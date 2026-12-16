@@ -643,6 +643,29 @@ def test_populate_fts(db_path):
     assert [("martha",)] == search("martha")
 
 
+@pytest.mark.parametrize(
+    "args,expected",
+    (
+        # No FTS table yet
+        (["populate-fts", "Gosh", "c1"], "Error: no such table: Gosh_fts"),
+        # Table does not exist
+        (["populate-fts", "missing", "c1"], "Error: no such table: missing_fts"),
+        (["rebuild-fts", "missing"], "Error: no such table: missing"),
+    ),
+)
+def test_fts_commands_errors(db_path, args, expected):
+    result = CliRunner().invoke(cli.cli, [args[0], db_path] + args[1:])
+    assert result.exit_code == 1
+    assert result.output.strip() == expected
+
+
+def test_populate_fts_invalid_column_error(db_path):
+    Database(db_path).table("Gosh").enable_fts(["c1"])
+    result = CliRunner().invoke(cli.cli, ["populate-fts", db_path, "Gosh", "c9"])
+    assert result.exit_code == 1
+    assert result.output.strip() == "Error: table Gosh_fts has no column named c9"
+
+
 def test_disable_fts(db_path):
     db = Database(db_path)
     assert {"Gosh", "Gosh2"} == set(db.table_names())
