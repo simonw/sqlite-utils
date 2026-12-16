@@ -423,8 +423,6 @@ if np:
                 np.float32: "REAL",
                 np.float64: "REAL",
                 np.bool_: "INTEGER",
-                np.str_: "TEXT",
-                np.bytes_: "BLOB",
             }
         )
     except AttributeError:
