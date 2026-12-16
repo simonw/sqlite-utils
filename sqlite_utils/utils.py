@@ -156,6 +156,12 @@ def types_for_column_types(
             for superclass in (list, tuple, dict):
                 if issubclass(t, superclass):
                     t = str
+            # Subclasses of the built-in scalar types - numpy scalars, enum
+            # members with a str, int, bytes or float mixin - use the column
+            # type of the base class they inherit from
+            for base in (str, bytes, int, float):
+                if t is not base and issubclass(t, base):
+                    t = base
         elif {int, bool}.issuperset(types):
             t = int
         elif {int, float, bool}.issuperset(types):
