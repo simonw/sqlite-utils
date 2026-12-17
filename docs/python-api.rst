@@ -1216,6 +1216,35 @@ You can cause any missing columns to be added automatically using ``alter=True``
 
     >>> db.table("dogs").update(1, {"breed": "Mutt"}, alter=True)
 
+.. _python_api_embedding:
+
+Storing an embedding on an existing row
+---------------------------------------
+
+If you generate embeddings after inserting documents, you can save each vector as a ``BLOB`` without replacing the rest of the row. Pass the document ID as the first argument to ``.update()`` and the embedding in the second argument. A single dictionary containing both would be treated as the primary key.
+
+.. code-block:: python
+
+    from struct import Struct
+
+    from sqlite_utils import Database
+
+    db = Database(memory=True)
+    documents = db.table("documents")
+    documents.insert({"id": 1, "text": "Hello"}, pk="id")
+
+    vector = Struct("<3f")
+    embedding = [0.25, -0.5, 0.125]
+    documents.update(1, {"embedding": vector.pack(*embedding)}, alter=True)
+
+    row = documents.get(1)
+    assert row["text"] == "Hello"
+    assert vector.unpack(row["embedding"]) == (0.25, -0.5, 0.125)
+
+Here ``alter=True`` creates the missing ``embedding`` column as a ``BLOB`` because ``pack()`` returns ``bytes``. If the column already exists you can omit ``alter=True``.
+
+``<3f`` stores three little-endian 32-bit floats in 12 bytes. Replace ``3`` with the number of dimensions your model returns and use the same format when reading the bytes back. If your embedding library already returns packed bytes, pass them directly instead of packing them again.
+
 .. _python_api_delete:
 
 Deleting a specific record
