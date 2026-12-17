@@ -3485,7 +3485,10 @@ class Table(Queryable):
                 self.name.replace(" ", "_"), "_".join(columns)
             )
         columns_sql = []
+        known_columns = self.columns_dict if self.exists() else None
         for column in columns:
+            if known_columns is not None and column not in known_columns:
+                raise AlterError(f"No such column: {column} in {self.name}")
             if isinstance(column, DescIndex):
                 columns_sql.append(f"{quote_identifier(column)} desc")
             else:

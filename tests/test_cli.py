@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from sqlite_utils import ANY, Database, cli
-from sqlite_utils.db import ForeignKey, Index
+from sqlite_utils.db import AlterError, ForeignKey, Index
 
 
 def write_json(file_path, data):
@@ -310,6 +310,15 @@ def test_drop_index(db_path):
         cli.cli, ["drop-index", db_path, "Gosh", "idx_Gosh_c1", "--ignore"]
     )
     assert result.exit_code == 0
+
+
+def test_create_index_missing_column(db_path):
+    db = Database(db_path)
+    assert [] == db.table("Gosh").indexes
+    result = CliRunner().invoke(cli.cli, ["create-index", db_path, "Gosh", "nope"])
+    assert result.exit_code != 0
+    assert isinstance(result.exception, AlterError)
+    assert [] == db.table("Gosh").indexes
 
 
 def test_create_index_analyze(db_path):
