@@ -813,6 +813,24 @@ def test_create_index_if_not_exists(fresh_db):
     dogs.create_index(["name"], if_not_exists=True)
 
 
+def test_create_index_missing_column(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"name": "Cleo", "age": 3})
+    # Without the check SQLite treats "twitter" as a string literal and
+    # creates an index on a constant expression instead of raising
+    with pytest.raises(AlterError, match="No such column: twitter in dogs"):
+        dogs.create_index(["twitter"])
+    assert dogs.indexes == []
+
+
+def test_create_index_missing_column_desc(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"name": "Cleo", "age": 3})
+    with pytest.raises(AlterError, match="No such column: twitter in dogs"):
+        dogs.create_index([DescIndex("twitter")])
+    assert dogs.indexes == []
+
+
 def test_drop_index(fresh_db):
     dogs = fresh_db.table("dogs")
     dogs.insert({"name": "Cleo", "twitter": "cleopaws", "age": 3, "is_good_dog": True})
