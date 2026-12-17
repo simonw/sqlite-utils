@@ -171,6 +171,25 @@ def resolve_casing(name: str, candidates: Iterable[str]) -> str:
     return name
 
 
+def _duplicate_index_name(index_name: str, table: str, new_table: str) -> str:
+    """
+    Name for the copy of ``index_name`` made by ``table.duplicate(new_table)``.
+
+    Names following the ``idx_{table}_{columns}`` pattern used by
+    ``create_index()`` get the new table name, written the way
+    ``create_index()`` would write it. The match ignores ASCII case, as SQLite
+    does, and accepts the table name with or without spaces replaced by
+    underscores. Any other index name is prefixed with the new table name.
+    """
+    folded = fold_identifier_case(index_name)
+    for old in (table, table.replace(" ", "_")):
+        prefix = f"idx_{old}_"
+        if folded.startswith(fold_identifier_case(prefix)):
+            columns = index_name[len(prefix) :]
+            return "idx_{}_{}".format(new_table.replace(" ", "_"), columns)
+    return f"{new_table}_{index_name}"
+
+
 pd: Any = None
 try:
     pd = importlib.import_module("pandas")
@@ -2701,7 +2720,7 @@ class Table(Queryable):
                     )
             # Index names must be unique across the database
             existing_names = {
-                row[0].lower()
+                fold_identifier_case(row[0])
                 for row in self.db.execute("SELECT name FROM sqlite_master")
             }
             for index in self.indexes:
@@ -2712,16 +2731,13 @@ class Table(Queryable):
                 if row is None or row[0] is None:
                     # Automatic index for a PRIMARY KEY or UNIQUE constraint
                     continue
-                if self.name in index.name:
-                    base_name = index.name.replace(self.name, new_name, 1)
-                else:
-                    base_name = f"{new_name}_{index.name}"
+                base_name = _duplicate_index_name(index.name, self.name, new_name)
                 index_name = base_name
                 suffix = 2
-                while index_name.lower() in existing_names:
+                while fold_identifier_case(index_name) in existing_names:
                     index_name = f"{base_name}_{suffix}"
                     suffix += 1
-                existing_names.add(index_name.lower())
+                existing_names.add(fold_identifier_case(index_name))
                 self.db.execute(
                     rewrite_table_references(
                         rename_create_statement(row[0], index_name, table=new_name),

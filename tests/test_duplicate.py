@@ -189,6 +189,114 @@ def test_duplicate_index_name_avoids_existing_names(fresh_db):
     assert [index.name for index in copy.indexes] == ["idx_copy_name_2"]
 
 
+@pytest.mark.parametrize(
+    "table,new_name,index_name,expected",
+    (
+        # Only the idx_{table}_ prefix that create_index() uses is rewritten
+        ("users", "users_copy", "idx_users_email", "idx_users_copy_email"),
+        ("d", "d_copy", "idx_d_x", "idx_d_copy_x"),
+        # Table name appearing elsewhere in the index name is left alone
+        ("d", "d_copy", "d_lookup", "d_copy_d_lookup"),
+        ("ta", "t2", "idx_status", "t2_idx_status"),
+        ("users", "people", "users_by_email", "people_users_by_email"),
+        # SQLite identifiers are case-insensitive, but only for ASCII letters
+        ("Users", "people", "IDX_USERS_email", "idx_people_email"),
+        ("Ä", "b", "idx_ä_x", "b_idx_ä_x"),
+        ("İx", "b", "idx_i̇x_x", "b_idx_i̇x_x"),
+        # The prefix needs its trailing underscore
+        ("t", "u", "idx_t", "u_idx_t"),
+        ("t", "u", "idx_tx", "u_idx_tx"),
+        ("t", "u", "idx_t_", "idx_u_"),
+        ("idx", "z", "idx_idx_x", "idx_z_x"),
+        ("idx", "z", "idx_x", "z_idx_x"),
+        # Spaces become underscores, as in create_index()
+        ("my pets", "c", "idx_my_pets_x", "idx_c_x"),
+        ("my pets", "c", "idx_my pets_x", "idx_c_x"),
+        ("t", "new pets", "idx_t_x", "idx_new_pets_x"),
+        ("t", "new pets", "custom", "new pets_custom"),
+        ("t", "naïve 名前", "idx_t_x", "idx_naïve_名前_x"),
+        ("t", 'q"uo[te]`', "idx_t_x", 'idx_q"uo[te]`_x'),
+    ),
+)
+def test_duplicate_index_names(fresh_db, table, new_name, index_name, expected):
+    fresh_db.execute(f"CREATE TABLE [{table}] (id INTEGER PRIMARY KEY, x TEXT)")
+    fresh_db.execute(f"CREATE INDEX [{index_name}] ON [{table}] (x)")
+
+    copy = fresh_db.table(table).duplicate(new_name)
+
+    assert [index.name for index in copy.indexes] == [expected]
+    assert [index.name for index in fresh_db.table(table).indexes] == [index_name]
+
+
+def test_duplicate_index_name_collisions(fresh_db):
+    fresh_db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
+    fresh_db.execute("CREATE INDEX idx_t_a ON t (a)")
+    # Would collide with the name generated for the copy of idx_t_a
+    fresh_db.execute("CREATE INDEX idx_u_a ON t (b)")
+    # Index names share a namespace with tables, and collide ignoring case
+    fresh_db.execute("CREATE TABLE IDX_U_A_2 (x)")
+
+    copy = fresh_db.table("t").duplicate("u")
+
+    assert {(index.name, tuple(index.columns)) for index in copy.indexes} == {
+        ("idx_u_a_3", ("a",)),
+        ("u_idx_u_a", ("b",)),
+    }
+
+
+def test_duplicate_repeatedly(fresh_db):
+    table = fresh_db.table("t")
+    table.insert({"id": 1, "a": "x"}, pk="id")
+    table.create_index(["a"])
+    fresh_db.execute("CREATE INDEX custom ON t (a)")
+
+    for name in ("t2", "t3"):
+        table.duplicate(name)
+    fresh_db.table("t2").duplicate("t2_2")
+
+    assert {
+        table_name: {index.name for index in fresh_db.table(table_name).indexes}
+        for table_name in ("t", "t2", "t3", "t2_2")
+    } == {
+        "t": {"idx_t_a", "custom"},
+        "t2": {"idx_t2_a", "t2_custom"},
+        "t3": {"idx_t3_a", "t3_custom"},
+        "t2_2": {"idx_t2_2_a", "t2_2_t2_custom"},
+    }
+
+
+def test_duplicate_composite_expression_and_partial_indexes(fresh_db):
+    fresh_db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
+    fresh_db.execute("CREATE UNIQUE INDEX idx_t_a_b ON t (a, b DESC)")
+    fresh_db.execute("CREATE INDEX t_lower_a ON t (lower(a)) WHERE b IS NOT NULL")
+
+    copy = fresh_db.table("t").duplicate("u")
+
+    sql = dict(
+        fresh_db.execute(
+            "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'u' AND type = 'index'"
+        ).fetchall()
+    )
+    assert sql == {
+        "idx_u_a_b": "CREATE UNIQUE INDEX idx_u_a_b ON u (a, b DESC)",
+        "u_t_lower_a": ("CREATE INDEX u_t_lower_a ON u (lower(a)) WHERE b IS NOT NULL"),
+    }
+    assert {index.name: index.unique for index in copy.indexes} == {
+        "idx_u_a_b": 1,
+        "u_t_lower_a": 0,
+    }
+
+
+def test_duplicate_index_created_by_create_index(fresh_db):
+    table = fresh_db.table("d")
+    table.insert({"id": 1, "x": "a"}, pk="id")
+    table.create_index(["x"])
+
+    copy = table.duplicate("d_copy")
+
+    assert [index.name for index in copy.indexes] == ["idx_d_copy_x"]
+
+
 def test_duplicate_does_not_copy_triggers(fresh_db):
     fresh_db.execute("CREATE TABLE pets (id INTEGER PRIMARY KEY, name TEXT)")
     fresh_db.execute("CREATE TABLE log (name TEXT)")
@@ -278,5 +386,5 @@ def test_duplicate_names_that_need_quoting(fresh_db):
 
     assert copy.schema.startswith('CREATE TABLE "copy ""2"""')
     assert copy.pks == ["id"]
-    assert [index.name for index in copy.indexes] == ['copy "2"_idx_my_pets_name']
+    assert [index.name for index in copy.indexes] == ['idx_copy_"2"_name']
     assert list(copy.rows) == [{"id": 1, "name": "Cleo"}]
