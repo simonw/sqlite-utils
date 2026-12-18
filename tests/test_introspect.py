@@ -1,6 +1,15 @@
 import pytest
 
-from sqlite_utils.db import Check, Database, Index, Table, View, XIndex, XIndexColumn
+from sqlite_utils.db import (
+    Check,
+    Database,
+    Index,
+    NoTable,
+    Table,
+    View,
+    XIndex,
+    XIndexColumn,
+)
 
 
 def _check_supports_strict():
@@ -183,6 +192,11 @@ def test_columns(existing_db):
 
 def test_table_schema(existing_db):
     assert existing_db.table("foo").schema == "CREATE TABLE foo (text TEXT)"
+
+
+def test_table_schema_missing_table(fresh_db):
+    with pytest.raises(NoTable, match="Table missing does not exist"):
+        fresh_db.table("missing").schema
 
 
 def test_database_schema(existing_db):
