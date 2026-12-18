@@ -1018,3 +1018,22 @@ def test_insert_code_file_not_found(tmpdir):
     )
     assert result.exit_code == 1
     assert "File not found: missing.py" in result.output
+
+
+@pytest.mark.parametrize("args", (["--csv"], ["--tsv"], ["--csv", "--empty-null"]))
+def test_insert_skips_blank_lines(tmpdir, args):
+    db_path = str(tmpdir / "data.db")
+    delimiter = "\t" if "--tsv" in args else ","
+    csv_path = str(tmpdir / "data.csv")
+    with open(csv_path, "w") as fp:
+        fp.write(
+            f"name{delimiter}age\nAnn{delimiter}1\n\nBob{delimiter}2\n\n"
+        )
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "people", csv_path, *args]
+    )
+    assert result.exit_code == 0, result.output
+    assert list(Database(db_path)["people"].rows) == [
+        {"name": "Ann", "age": 1},
+        {"name": "Bob", "age": 2},
+    ]
