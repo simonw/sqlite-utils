@@ -8,6 +8,8 @@
 
 Plugins can add new commands, for example ``sqlite-utils some-command ...``
 
+Browse the :ref:`plugin-directory` to find available plugins.
+
 Plugins can be installed using the ``sqlite-utils install`` command:
 
 .. code-block:: bash
