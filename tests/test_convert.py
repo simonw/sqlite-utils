@@ -85,6 +85,17 @@ def test_convert_output_multiple_column_error(fresh_db):
         assert "output= can only be used with a single column" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("columns", ("title", ["title", "abstract"]))
+def test_convert_drop_without_output_error(fresh_db, columns):
+    table = fresh_db.table("table")
+    table.insert({"title": "Mixed Case", "abstract": "Abstract"})
+    with pytest.raises(
+        ValueError, match="drop= can only be used with output= or multi="
+    ):
+        table.convert(columns, lambda v: v.upper(), drop=True)
+    assert list(table.rows) == [{"title": "Mixed Case", "abstract": "Abstract"}]
+
+
 @pytest.mark.parametrize(
     "type,expected",
     (

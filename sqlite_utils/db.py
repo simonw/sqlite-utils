@@ -4363,6 +4363,11 @@ class Table(Queryable):
                 show_progress=show_progress,
             )
 
+        if drop and output is None:
+            # Without output= the converted values are written back to the
+            # column itself, so dropping it would throw them away
+            raise ValueError("drop= can only be used with output= or multi=")
+
         if output is not None:
             if len(columns) != 1:
                 raise ValueError("output= can only be used with a single column")
