@@ -91,6 +91,33 @@ USING\s+(?P<using>\w+)          # for example USING FTS5
 )
 
 
+def _looks_like_expression(value: str) -> bool:
+    "Is this a balanced parenthesized expression or function call?"
+    text = value.strip()
+    if not text.endswith(")"):
+        return False
+    if not (
+        text.startswith("(")
+        or re.match(r"[A-Za-z_][A-Za-z0-9_]*\(", text)
+    ):
+        return False
+    depth = 0
+    quote = None
+    for char in text:
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and quote is None
+
+
 def quote_identifier(identifier: str) -> str:
     """
     Quote an identifier (table name, column name, etc.) using double quotes.
@@ -1084,7 +1111,7 @@ class Database:
             # default into a string ('TRUE' instead of 1, 'NULL' instead of null).
             return value
 
-        if str(value).endswith(")"):
+        if str(value).endswith(")") and _looks_like_expression(str(value)):
             # Expr
             return f"({value})"
 
