@@ -1239,7 +1239,10 @@ def insert_upsert_implementation(
             raise click.ClickException(
                 "--code cannot be used with input format options"
             )
-        _insert_docs(_rows_from_code(code))
+        code_docs = _rows_from_code(code)
+        if stop_after is not None:
+            code_docs = itertools.islice(code_docs, stop_after)
+        _insert_docs(code_docs)
         return
 
     if file is None:

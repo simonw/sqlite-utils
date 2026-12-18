@@ -897,6 +897,31 @@ def test_insert_code(tmpdir, code):
     ]
 
 
+@pytest.mark.parametrize("code", (CODE_ROWS_FUNCTION, CODE_ROWS_ITERABLE))
+@pytest.mark.parametrize("command", ("insert", "upsert"))
+@pytest.mark.parametrize("limit", (0, 1))
+def test_insert_code_stop_after(tmpdir, code, command, limit):
+    db_path = str(tmpdir / "dogs.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            command,
+            db_path,
+            "creatures",
+            "--code",
+            code,
+            "--pk",
+            "id",
+            "--stop-after",
+            str(limit),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    table = Database(db_path).table("creatures")
+    rows = list(table.rows) if table.exists() else []
+    assert rows == [{"id": 1, "name": "Cleo"}][:limit]
+
+
 @pytest.mark.parametrize("command", ("insert", "upsert"))
 @pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
 def test_insert_code_from_file(tmpdir, command, encoding):
