@@ -889,6 +889,10 @@ def test_search_sql(kwargs, fts, expected):
         # Sensibly handle unbalanced double quotes
         ('cat"', '"cat"'),
         ('"cat dog" "fish', '"cat dog" "fish"'),
+        # Preserve quoted phrases that contain newlines
+        ('"cat\ndog"', '"cat\ndog"'),
+        ('"cat\ndog" fish', '"cat\ndog" "fish"'),
+        ('"a\nb\nc"', '"a\nb\nc"'),
     ),
 )
 def test_quote_fts_query(fresh_db, input, expected):
