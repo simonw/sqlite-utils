@@ -922,3 +922,111 @@ def rewrite_check_expression(expression: str, rename: dict[str, str]) -> str:
     for start, end, replacement in reversed(edits):
         expression = expression[:start] + replacement + expression[end:]
     return expression
+
+
+def rewrite_create_table_name(create_sql: str, new_name: str) -> str:
+    """Return a CREATE TABLE statement with just the table name replaced."""
+    tokens = _meaningful(_lex(create_sql))
+    index = 0
+    if not tokens or not tokens[index].is_keyword("CREATE"):
+        raise ParseError("Expected CREATE TABLE")
+    index += 1
+    while (
+        index < len(tokens)
+        and tokens[index].kind == "word"
+        and (
+            tokens[index].is_keyword("TEMP")
+            or tokens[index].is_keyword("TEMPORARY")
+            or tokens[index].is_keyword("VIRTUAL")
+        )
+    ):
+        index += 1
+    if index >= len(tokens) or not tokens[index].is_keyword("TABLE"):
+        raise ParseError("Expected CREATE TABLE")
+    index += 1
+    if (
+        index + 2 < len(tokens)
+        and tokens[index].is_keyword("IF")
+        and tokens[index + 1].is_keyword("NOT")
+        and tokens[index + 2].is_keyword("EXISTS")
+    ):
+        index += 3
+    if index >= len(tokens):
+        raise ParseError("CREATE TABLE is missing its table name")
+    name_token = tokens[index]
+    if index + 1 < len(tokens) and tokens[index + 1].text == ".":
+        if index + 2 >= len(tokens):
+            raise ParseError("CREATE TABLE is missing its table name")
+        name_token = tokens[index + 2]
+    if name_token.kind not in ("word", "identifier", "string"):
+        raise ParseError("CREATE TABLE has an invalid table name")
+    replacement = '"{}"'.format(new_name.replace('"', '""'))
+    return create_sql[: name_token.start] + replacement + create_sql[name_token.end :]
+
+
+def rewrite_index_sql(
+    create_index_sql: str, new_index_name: str, new_table_name: str
+) -> str:
+    """Return a CREATE INDEX statement with its index and table names replaced."""
+    tokens = _meaningful(_lex(create_index_sql))
+    index = 0
+    if not tokens or not tokens[index].is_keyword("CREATE"):
+        raise ParseError("Expected CREATE INDEX")
+    index += 1
+    if index < len(tokens) and tokens[index].is_keyword("UNIQUE"):
+        index += 1
+    if index >= len(tokens) or not tokens[index].is_keyword("INDEX"):
+        raise ParseError("Expected CREATE INDEX")
+    index += 1
+    if (
+        index + 2 < len(tokens)
+        and tokens[index].is_keyword("IF")
+        and tokens[index + 1].is_keyword("NOT")
+        and tokens[index + 2].is_keyword("EXISTS")
+    ):
+        index += 3
+    if index >= len(tokens):
+        raise ParseError("CREATE INDEX is missing its index name")
+    index_token = tokens[index]
+    if index + 1 < len(tokens) and tokens[index + 1].text == ".":
+        if index + 2 >= len(tokens):
+            raise ParseError("CREATE INDEX is missing its index name")
+        index_token = tokens[index + 2]
+    while index < len(tokens) and not tokens[index].is_keyword("ON"):
+        index += 1
+    if index >= len(tokens):
+        raise ParseError("CREATE INDEX is missing ON")
+    index += 1
+    if index >= len(tokens):
+        raise ParseError("CREATE INDEX is missing its table name")
+    table_token = tokens[index]
+    if index + 1 < len(tokens) and tokens[index + 1].text == ".":
+        if index + 2 >= len(tokens):
+            raise ParseError("CREATE INDEX is missing its table name")
+        table_token = tokens[index + 2]
+    if index_token.kind not in ("word", "identifier", "string"):
+        raise ParseError("CREATE INDEX has an invalid index name")
+    if table_token.kind not in ("word", "identifier", "string"):
+        raise ParseError("CREATE INDEX has an invalid table name")
+    index_replacement = '"{}"'.format(new_index_name.replace('"', '""'))
+    table_replacement = '"{}"'.format(new_table_name.replace('"', '""'))
+    edits = sorted(
+        (
+            (index_token.start, index_token.end, index_replacement),
+            (table_token.start, table_token.end, table_replacement),
+        ),
+        reverse=True,
+    )
+    for start, end, replacement in edits:
+        create_index_sql = (
+            create_index_sql[:start] + replacement + create_index_sql[end:]
+        )
+    return create_index_sql
+
+
+def create_table_has_explicit_columns(create_sql: str) -> bool:
+    """Return True if a CREATE TABLE statement declares its column list."""
+    try:
+        return _table_body(create_sql) is not None
+    except ParseError:
+        return False

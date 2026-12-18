@@ -2874,6 +2874,7 @@ def test_duplicate_table(tmpdir):
     )
     assert result.exit_code == 0
     assert db.table("one").columns_dict == db.table("two").columns_dict
+    assert db.table("two").pks == ["id"]
     assert list(db.table("one").rows) == list(db.table("two").rows)
 
 
