@@ -68,7 +68,7 @@ SQLITE_MAX_VARS = 999
 # columns. See https://www.sqlite.org/lang_createtable.html#rowid
 ROWID_ALIASES = frozenset({"rowid", "_rowid_", "oid"})
 
-_quote_fts_re = re.compile(r'\s+|(".*?")')
+_quote_fts_re = re.compile(r'\s+|(".*?")', re.DOTALL)
 
 _virtual_table_using_re = re.compile(
     r"""
