@@ -2721,7 +2721,10 @@ def schema(
     _load_extensions(db, load_extension)
     if tables:
         for table in tables:
-            click.echo(db[table].schema)
+            try:
+                click.echo(db[table].schema)
+            except NoTable:
+                raise click.ClickException(f'Table "{table}" does not exist')
     else:
         click.echo(db.schema)
 

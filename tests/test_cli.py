@@ -2486,6 +2486,19 @@ def test_schema(tmpdir, options, expected):
     assert result.output == expected
 
 
+def test_schema_missing_table_error(tmpdir):
+    db_path = str(tmpdir / "test.db")
+    db = Database(db_path)
+    db.table("dogs").create({"id": int, "name": str})
+    result = CliRunner().invoke(
+        cli.cli,
+        ["schema", db_path, "missing"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert result.output == 'Error: Table "missing" does not exist\n'
+
+
 def test_long_csv_column_value(tmpdir):
     db_path = str(tmpdir / "test.db")
     csv_path = str(tmpdir / "test.csv")
