@@ -743,6 +743,29 @@ def test_insert_csv_headers_only(tmpdir):
     assert not db.table("data").exists()
 
 
+@pytest.mark.parametrize(
+    "options",
+    (
+        ["--csv"],
+        ["--tsv"],
+        ["--csv", "--no-headers"],
+        ["--csv", "--no-detect-types"],
+    ),
+)
+def test_insert_csv_empty_file(tmpdir, options):
+    """An empty CSV or TSV file inserts nothing, like one with only headers"""
+    db_path = str(tmpdir / "test.db")
+    csv_path = str(tmpdir / "empty.csv")
+    open(csv_path, "w").close()
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", csv_path] + options,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert not Database(db_path).table("data").exists()
+
+
 def test_insert_into_view_errors(tmpdir):
     db_path = str(tmpdir / "test.db")
     db = Database(db_path)

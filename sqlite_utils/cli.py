@@ -1291,10 +1291,12 @@ def insert_upsert_implementation(
             if quotechar:
                 csv_reader_args["quotechar"] = quotechar
             reader = csv_std.reader(decoded, **csv_reader_args)
-            first_row = next(reader)
+            # An empty file has no header row: insert nothing, as with headers only
+            first_row = next(reader, [])
             if no_headers:
                 headers = [f"untitled_{i + 1}" for i in range(len(first_row))]
-                reader = itertools.chain([first_row], reader)
+                if first_row:
+                    reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
             if empty_null:
