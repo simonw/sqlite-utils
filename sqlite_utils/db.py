@@ -33,12 +33,15 @@ from .create_table_parser import (
     Unique,
     UniqueColumn,
     check_references_identifier,
+    create_table_has_explicit_columns,
     parse_autoincrement,
     parse_checks,
     parse_column_collations,
     parse_column_comments,
     parse_uniques,
     rewrite_check_expression,
+    rewrite_create_table_name,
+    rewrite_index_sql,
     sql_ends_in_line_comment,
 )
 from .utils import (
@@ -2652,9 +2655,80 @@ class Table(Queryable):
         if not self.exists():
             raise NoTable(f"Table {self.name} does not exist")
         with self.db.atomic():
-            sql = f"CREATE TABLE {quote_identifier(new_name)} AS SELECT * FROM {quote_identifier(self.name)};"
-            self.db.execute(sql)
+            row = self.db.execute(
+                "select sql from sqlite_master where type = 'table' and name = ?",
+                (self.name,),
+            ).fetchone()
+            original_sql = row[0] if row else None
+            if original_sql is not None and create_table_has_explicit_columns(
+                original_sql
+            ):
+                self._duplicate_table_with_schema(new_name, original_sql)
+            else:
+                sql = f"CREATE TABLE {quote_identifier(new_name)} AS SELECT * FROM {quote_identifier(self.name)};"
+                self.db.execute(sql)
+            self._duplicate_table_indexes(new_name)
         return self.db.table(new_name)
+
+    def _duplicate_table_with_schema(self, new_name: str, original_sql: str) -> None:
+        self.db.execute(rewrite_create_table_name(original_sql, new_name))
+        table_info = self.db.execute(
+            f"PRAGMA table_xinfo({quote_identifier(self.name)})"
+        ).fetchall()
+        columns = [row[1] for row in table_info if row[6] == 0]
+        if not columns:
+            return
+        table_options = [
+            " ".join(option.split()).upper()
+            for option in original_sql.split(")")[-1].split(",")
+        ]
+        without_rowid = "WITHOUT ROWID" in table_options
+        rowid_alias = None
+        if not without_rowid:
+            lower_columns = {column.lower() for column in columns}
+            rowid_alias = next(
+                (
+                    alias
+                    for alias in ("rowid", "_rowid_", "oid")
+                    if alias not in lower_columns
+                ),
+                None,
+            )
+        target_columns = [quote_identifier(column) for column in columns]
+        select_columns = list(target_columns)
+        if rowid_alias is not None:
+            target_columns.insert(0, rowid_alias)
+            select_columns.insert(0, rowid_alias)
+        self.db.execute(
+            "INSERT INTO {} ({}) SELECT {} FROM {}".format(
+                quote_identifier(new_name),
+                ", ".join(target_columns),
+                ", ".join(select_columns),
+                quote_identifier(self.name),
+            )
+        )
+
+    def _duplicate_table_indexes(self, new_name: str) -> None:
+        rows = self.db.execute(
+            "select name, sql from sqlite_master "
+            "where type = 'index' and tbl_name = ? and sql is not null",
+            (self.name,),
+        ).fetchall()
+        if not rows:
+            return
+        existing_names = {
+            row[0]
+            for row in self.db.execute("select name from sqlite_master").fetchall()
+        }
+        for old_index_name, index_sql in rows:
+            index_name = f"{old_index_name}_{new_name}"
+            if index_name in existing_names:
+                suffix = 2
+                while f"{index_name}_{suffix}" in existing_names:
+                    suffix += 1
+                index_name = f"{index_name}_{suffix}"
+            self.db.execute(rewrite_index_sql(index_sql, index_name, new_name))
+            existing_names.add(index_name)
 
     def transform(
         self,
