@@ -1145,6 +1145,24 @@ def test_query_raw_lines(db_path, content, is_binary):
         assert result.output == "\n".join(str(content) for _ in range(3)) + "\n"
 
 
+@pytest.mark.parametrize(
+    "sql,option,expected",
+    [
+        ("select null", "--raw", ""),
+        ("select 1 where 0", "--raw", ""),
+        (
+            "select 'a' union all select null union all select 'b'",
+            "--raw-lines",
+            "a\n\nb\n",
+        ),
+    ],
+)
+def test_query_raw_null(sql, option, expected):
+    result = CliRunner().invoke(cli.cli, [":memory:", sql, option])
+    assert result.exit_code == 0
+    assert result.output == expected
+
+
 def test_query_memory_does_not_create_file(tmpdir):
     owd = os.getcwd()
     try:
