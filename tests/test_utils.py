@@ -102,3 +102,36 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+def test_type_tracker_python_floats():
+    tracker = utils.TypeTracker()
+    rows = [{"price": 1.5, "count": 1}, {"price": 2.9, "count": 2}]
+    list(tracker.wrap(rows))
+    assert tracker.types == {"price": "float", "count": "integer"}
+
+
+def test_type_tracker_mixed_int_and_float():
+    tracker = utils.TypeTracker()
+    rows = [{"value": 1}, {"value": 2.5}]
+    list(tracker.wrap(rows))
+    assert tracker.types == {"value": "float"}
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "nan",
+        "NaN",
+        "inf",
+        "-inf",
+        "Infinity",
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_type_tracker_non_finite_values_are_text(bad_value):
+    tracker = utils.TypeTracker()
+    list(tracker.wrap([{"val": bad_value}]))
+    assert tracker.types == {"val": "text"}

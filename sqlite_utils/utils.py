@@ -7,6 +7,7 @@ import importlib
 import io
 import itertools
 import json
+import math
 import os
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -475,6 +476,8 @@ class ValueTracker:
         ]
 
     def test_integer(self, value: object) -> bool:
+        if isinstance(value, float):
+            return False
         try:
             int(cast(Any, value))
             return True
@@ -483,8 +486,7 @@ class ValueTracker:
 
     def test_float(self, value: object) -> bool:
         try:
-            float(cast(Any, value))
-            return True
+            return math.isfinite(float(cast(Any, value)))
         except (ValueError, TypeError):
             return False
 
