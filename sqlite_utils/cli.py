@@ -2352,7 +2352,8 @@ def _execute_query(
             data = row[0] if row else None
             if isinstance(data, bytes):
                 sys.stdout.buffer.write(data)
-            else:
+            elif data is not None:
+                # A NULL value, or no rows at all, prints nothing
                 sys.stdout.write(str(data))
         elif raw_lines:
             for row in cursor:
@@ -2360,7 +2361,7 @@ def _execute_query(
                 if isinstance(data, bytes):
                     sys.stdout.buffer.write(data + b"\n")
                 else:
-                    sys.stdout.write(str(data) + "\n")
+                    sys.stdout.write(("" if data is None else str(data)) + "\n")
         elif fmt or table:
             print(
                 tabulate.tabulate(
