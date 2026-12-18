@@ -250,6 +250,33 @@ def test_insert_csv_tsv_preserves_carriage_returns_in_quoted_fields(fmt_opt, db_
     assert list(db.table("data").rows) == [{"id": "1", "v": "line1\r\nline2"}]
 
 
+@pytest.mark.parametrize("fmt_opt", (["--csv"], ["--tsv"]))
+@pytest.mark.parametrize("empty_null", (True, False))
+def test_insert_csv_tsv_skips_blank_lines(db_path, empty_null, fmt_opt):
+    options = list(fmt_opt) + ["--no-detect-types"]
+    if empty_null:
+        options.append("--empty-null")
+    delimiter = "\t" if "--tsv" in fmt_opt else ","
+    content = (
+        f"foo{delimiter}bar{delimiter}baz\n"
+        f"1{delimiter}{delimiter}cat\n"
+        "\n"
+        f"2{delimiter}dog{delimiter}\n"
+        "\n"
+    )
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", "-"] + options,
+        catch_exceptions=False,
+        input=content,
+    )
+    assert result.exit_code == 0
+    assert list(Database(db_path).table("data").rows) == [
+        {"foo": "1", "bar": None if empty_null else "", "baz": "cat"},
+        {"foo": "2", "bar": "dog", "baz": None if empty_null else ""},
+    ]
+
+
 @pytest.mark.parametrize("empty_null", (True, False))
 def test_insert_csv_empty_null(db_path, empty_null):
     options = ["--csv", "--no-detect-types"]
