@@ -57,3 +57,14 @@ def test_insert_empty_record_uses_default_values(fresh_db):
     assert rows[0]["name"] is None
     assert rows[0]["timestamp"] is not None
     assert rows[0]["is_active"] == 1
+
+
+def test_quote_default_value_string_ending_with_bracket(fresh_db):
+    assert fresh_db.quote_default_value("hello)") == "'hello)'"
+    assert fresh_db.quote_default_value("100% (approx)") == "'100% (approx)'"
+
+
+def test_create_table_string_default_ending_with_bracket(fresh_db):
+    fresh_db["t"].create({"x": str}, defaults={"x": "hello)"})
+    fresh_db["t"].insert({})
+    assert list(fresh_db["t"].rows) == [{"x": "hello)"}]
