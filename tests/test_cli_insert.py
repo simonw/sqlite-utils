@@ -269,6 +269,46 @@ def test_insert_csv_empty_null(db_path, empty_null):
 
 
 @pytest.mark.parametrize(
+    "fmt_opt,delimiter",
+    [
+        ("--csv", ","),
+        ("--tsv", "\t"),
+    ],
+)
+@pytest.mark.parametrize("empty_null", (True, False))
+def test_insert_csv_tsv_skips_blank_rows(fmt_opt, delimiter, empty_null, db_path):
+    content = (
+        f"name{delimiter}age\n"
+        f"Ann{delimiter}1\n"
+        "\n"
+        f"{delimiter}\n"
+        f"Bob{delimiter}2\n"
+    )
+
+    options = [fmt_opt, "--no-detect-types"]
+    if empty_null:
+        options.append("--empty-null")
+
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", "-"] + options,
+        catch_exceptions=False,
+        input=content,
+    )
+
+    assert result.exit_code == 0, result.output
+
+    db = Database(db_path)
+    empty_value = None if empty_null else ""
+
+    assert list(db.table("data").rows) == [
+        {"name": "Ann", "age": "1"},
+        {"name": empty_value, "age": empty_value},
+        {"name": "Bob", "age": "2"},
+    ]
+
+
+@pytest.mark.parametrize(
     "input,args",
     (
         (
