@@ -28,9 +28,12 @@ def rows_to_csv_file(
 
     columns = [column[0] for column in description]
     row_iterator = iter(cursor)
-    sentinel = object()
-    first_row = next(row_iterator, sentinel)
-    if isinstance(first_row, Mapping) and len(set(columns)) != len(columns):
+    first_rows = list(itertools.islice(row_iterator, 1))
+    if (
+        first_rows
+        and isinstance(first_rows[0], Mapping)
+        and len(set(columns)) != len(columns)
+    ):
         raise ValueError("Mapping rows cannot represent duplicate column names")
 
     writer = csv.writer(file, dialect=dialect, **writer_kwargs)
@@ -42,7 +45,6 @@ def rows_to_csv_file(
             return [row[column] for column in columns]
         return row
 
-    if first_row is not sentinel:
-        writer.writerows(
-            normalize_row(row) for row in itertools.chain((first_row,), row_iterator)
-        )
+    writer.writerows(
+        normalize_row(row) for row in itertools.chain(first_rows, row_iterator)
+    )

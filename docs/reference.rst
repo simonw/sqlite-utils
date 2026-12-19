@@ -70,6 +70,13 @@ sqlite_utils.db.ColumnDetails
 
 .. autoclass:: sqlite_utils.db.ColumnDetails
 
+.. _reference_db_other_foreign_key:
+
+sqlite_utils.db.ForeignKey
+--------------------------
+
+.. autoclass:: sqlite_utils.db.ForeignKey
+
 sqlite_utils.utils
 ==================
 
@@ -86,6 +93,13 @@ sqlite_utils.utils.rows_from_file
 ---------------------------------
 
 .. autofunction:: sqlite_utils.utils.rows_from_file
+
+.. _reference_export_rows_to_csv_file:
+
+sqlite_utils.export.rows_to_csv_file
+------------------------------------
+
+.. autofunction:: sqlite_utils.export.rows_to_csv_file
 
 .. _reference_utils_typetracker:
 

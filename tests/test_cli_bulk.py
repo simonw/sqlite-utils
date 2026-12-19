@@ -1,17 +1,19 @@
-from click.testing import CliRunner
-from sqlite_utils import cli, Database
 import pathlib
-import pytest
 import subprocess
 import sys
 import time
+
+import pytest
+from click.testing import CliRunner
+
+from sqlite_utils import Database, cli
 
 
 @pytest.fixture
 def test_db_and_path(tmpdir):
     db_path = str(pathlib.Path(tmpdir) / "data.db")
     db = Database(db_path)
-    db["example"].insert_all(
+    db.table("example").insert_all(
         [
             {"id": 1, "name": "One"},
             {"id": 2, "name": "Two"},
@@ -42,7 +44,7 @@ def test_cli_bulk(test_db_and_path):
         {"id": 2, "name": "Two"},
         {"id": 3, "name": "THREE"},
         {"id": 4, "name": "FOUR"},
-    ] == list(db["example"].rows)
+    ] == list(db.table("example").rows)
 
 
 def test_cli_bulk_multiple_functions(test_db_and_path):
@@ -68,7 +70,7 @@ def test_cli_bulk_multiple_functions(test_db_and_path):
         {"id": 2, "name": "Two"},
         {"id": 3, "name": "THREE"},
         {"id": 4, "name": "FOUR"},
-    ] == list(db["example"].rows)
+    ] == list(db.table("example").rows)
 
 
 def test_cli_bulk_batch_size(test_db_and_path):
@@ -89,17 +91,38 @@ def test_cli_bulk_batch_size(test_db_and_path):
         stdin=subprocess.PIPE,
         stdout=sys.stdout,
     )
-    # Writing one record should not commit
-    proc.stdin.write(b'{"id": 3, "name": "Three"}\n\n')
-    proc.stdin.flush()
-    time.sleep(1)
-    assert db["example"].count == 2
+    assert proc.stdin is not None
+
+    def write(record):
+        assert proc.stdin is not None
+        proc.stdin.write(record)
+        proc.stdin.flush()
+
+    def wait_for_count(expected, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            count = db.table("example").count
+            if count == expected:
+                return
+            if time.monotonic() > deadline:
+                assert False, f"Expected count {expected}, got {count}"
+            time.sleep(0.01)
+
+    # Two records fill a batch and trigger a commit. Waiting for this
+    # also guarantees the subprocess has started and is consuming stdin.
+    write(b'{"id": 3, "name": "Three"}\n\n')
+    write(b'{"id": 4, "name": "Four"}\n\n')
+    wait_for_count(4)
+
+    # Now that the process is running, writing a single record should not
+    # commit - give it a moment and check nothing was written
+    write(b'{"id": 5, "name": "Five"}\n\n')
+    time.sleep(0.2)
+    assert db.table("example").count == 4
 
     # Writing another should trigger a commit:
-    proc.stdin.write(b'{"id": 4, "name": "Four"}\n\n')
-    proc.stdin.flush()
-    time.sleep(1)
-    assert db["example"].count == 4
+    write(b'{"id": 6, "name": "Six"}\n\n')
+    wait_for_count(6)
 
     proc.stdin.close()
     proc.wait()

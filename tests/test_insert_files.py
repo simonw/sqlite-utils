@@ -1,9 +1,12 @@
-from sqlite_utils import cli, Database
-from click.testing import CliRunner
 import os
 import pathlib
-import pytest
+import subprocess
 import sys
+
+import pytest
+from click.testing import CliRunner
+
+from sqlite_utils import Database, cli
 
 
 @pytest.mark.parametrize("silent", (False, True))
@@ -44,7 +47,7 @@ def test_insert_files(silent, pk_args, expected_pks):
         )
         cols = []
         for coltype in coltypes:
-            cols += ["-c", "{}:{}".format(coltype, coltype)]
+            cols += ["-c", f"{coltype}:{coltype}"]
         result = runner.invoke(
             cli.cli,
             ["insert-files", db_path, "files", str(tmpdir)]
@@ -55,7 +58,7 @@ def test_insert_files(silent, pk_args, expected_pks):
         )
         assert result.exit_code == 0, result.stdout
         db = Database(db_path)
-        rows_by_path = {r["path"]: r for r in db["files"].rows}
+        rows_by_path = {r["path"]: r for r in db.table("files").rows}
         one, two, three = (
             rows_by_path["one.txt"],
             rows_by_path["two.txt"],
@@ -112,7 +115,7 @@ def test_insert_files(silent, pk_args, expected_pks):
         for colname, expected_type in expected_types.items():
             for row in (one, two, three):
                 assert isinstance(row[colname], expected_type)
-        assert set(db["files"].pks) == set(expected_pks)
+        assert set(db.table("files").pks) == set(expected_pks)
 
 
 @pytest.mark.parametrize(
@@ -142,11 +145,43 @@ def test_insert_files_stdin(use_text, encoding, input, expected):
         )
         assert result.exit_code == 0, result.stdout
         db = Database(db_path)
-        row = list(db["files"].rows)[0]
+        row = next(iter(db.table("files").rows))
         key = "content"
         if use_text:
             key = "content_text"
         assert {"path": "stdin-name", key: expected}.items() <= row.items()
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"), reason="Requires the POSIX C locale"
+)
+def test_insert_files_uses_utf8_by_default_in_ascii_locale(tmp_path):
+    source = tmp_path / "input.txt"
+    source.write_text("São Paulo", encoding="utf-8")
+    db_path = tmp_path / "files.db"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sqlite_utils",
+            "insert-files",
+            str(db_path),
+            "files",
+            str(source),
+            "--text",
+            "--silent",
+        ],
+        env={
+            **os.environ,
+            "LC_ALL": "C",
+            "PYTHONCOERCECLOCALE": "0",
+            "PYTHONUTF8": "0",
+        },
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    with Database(db_path) as db:
+        assert next(db.table("files").rows)["content_text"] == "São Paulo"
 
 
 @pytest.mark.skipif(
@@ -167,5 +202,5 @@ def test_insert_files_bad_text_encoding_error():
         )
         assert result.exit_code == 1, result.output
         assert result.output.strip().startswith(
-            "Error: Could not read file '{}' as text".format(str(latin.resolve()))
+            f"Error: Could not read file '{latin.resolve()!s}' as text"
         )

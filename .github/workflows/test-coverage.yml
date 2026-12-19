@@ -12,15 +12,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Check out repo
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: "3.11"
         cache: pip
         cache-dependency-path: pyproject.toml
     - name: Install SpatiaLite
-      run: sudo apt-get install libsqlite3-mod-spatialite
+      # apt-get on some runners intermittently skips the Ubuntu archive
+      run: |
+        for attempt in 1 2 3; do
+          sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite && exit 0
+          echo "Attempt $attempt to install SpatiaLite failed"
+          sleep 10
+        done
+        exit 1
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip

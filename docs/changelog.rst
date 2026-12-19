@@ -4,14 +4,316 @@
  Changelog
 ===========
 
+.. _v4_4:
+
+4.4 (2026-12-14)
+----------------
+
+``table.transform()`` and ``table.extract()`` now accept a ``before_swap=`` callback. You can use this to :ref:`inspect or modify the replacement table <python_api_before_swap>` after the rows have been copied but before it takes the place of the original. (`#1064 <https://github.com/simonw/sqlite-utils/pull/1064>`__)
+
+**Table transformations and foreign keys**
+
+- ``table.transform()`` and ``table.extract()`` now recognize foreign keys that refer to the table using different capitalization, such as ``REFERENCES AUTHORS`` for a table called ``authors``. Thanks, `Ruijie Qiu <https://github.com/cupidryan2-art>`__. (:issue:`1037`, `#1038 <https://github.com/simonw/sqlite-utils/pull/1038>`__)
+- ``table.transform()`` now restores the previous value of ``PRAGMA legacy_alter_table`` even if the transformation fails. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1052`, `#1053 <https://github.com/simonw/sqlite-utils/pull/1053>`__)
+- ``db.add_foreign_keys()`` now accepts an iterator or generator of foreign key definitions. Thanks, `xroneyaa <https://github.com/xroneyaa>`__. (:issue:`1046`, `#1047 <https://github.com/simonw/sqlite-utils/pull/1047>`__)
+
+**Migrations**
+
+- ``sqlite-utils migrate`` now checks ``--stop-before`` against all migration sets before applying any migrations. Thanks, `Samran Asif <https://github.com/webdevsamran>`__. (:issue:`870`, `#871 <https://github.com/simonw/sqlite-utils/pull/871>`__)
+- ``sqlite-utils migrate``, ``sqlite-utils create-migration`` and ``--record`` now work with Python migration files saved as UTF-8 with a byte order mark (BOM). Thanks, `Duc Nguyen Tien <https://github.com/ducnt3>`__. (:issue:`1035`, `#1036 <https://github.com/simonw/sqlite-utils/pull/1036>`__)
+- The ``add_migration()`` and ``append_to_last()`` methods on :class:`~sqlite_utils.migrations.MigrationsFile` now raise ``TypeError`` if you pass a single string as ``statements``.  Thanks, `Manav <https://github.com/manav4u>`__. (:issue:`1061`, `#1062 <https://github.com/simonw/sqlite-utils/pull/1062>`__)
+
+**Importing data**
+
+- ``sqlite-utils memory`` no longer combines rows from different files when a generated table name matches another input filename. Thanks, `biefan <https://github.com/biefan>`__. (:issue:`1005`, `#1006 <https://github.com/simonw/sqlite-utils/pull/1006>`__)
+- ``rows_from_file()`` now raises ``RowError`` if a CSV or TSV row has extra values and storing them under ``extras_key=`` would overwrite a value in an existing column. Thanks, `Huma Ali <https://github.com/humaali-create>`__. (:issue:`1059`, `#1060 <https://github.com/simonw/sqlite-utils/pull/1060>`__)
+- When you pass an iterator or generator as ``hash_id_columns=``, sqlite-utils now uses the specified columns for every row. Thanks, `eric <https://github.com/0xeriiic>`__. (:issue:`991`, `#992 <https://github.com/simonw/sqlite-utils/pull/992>`__)
+- Fixed a performance regression in :ref:`v4_3` that slowed down ``table.insert_all()``. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`1032`, `#1033 <https://github.com/simonw/sqlite-utils/pull/1033>`__)
+
+**Other fixes**
+
+- ``db.create_view(..., replace=True)`` and ``sqlite-utils create-view --replace`` now keep the existing view if SQLite rejects the replacement SQL. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1048`, `#1049 <https://github.com/simonw/sqlite-utils/pull/1049>`__)
+- ``table.detect_fts()`` now handles table names containing double quotes. Thanks, `Khushal Dangar <https://github.com/khushalx>`__. (:issue:`984`, `#985 <https://github.com/simonw/sqlite-utils/pull/985>`__)
+- On SQLite versions before 3.30.0, ``table.search()`` can now sort results by rank for FTS5 tables with names containing spaces or double quotes.
+- Python files passed to ``--functions`` and to ``sqlite-utils insert --code`` or ``sqlite-utils upsert --code`` can now start with a UTF-8 byte order mark.
+
+.. _v4_3:
+
+4.3 (2026-12-10)
+----------------
+
+Migrations can now be created and checked from the command line. (`#1028 <https://github.com/simonw/sqlite-utils/pull/1028>`__)
+
+- The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands have a new ``--record`` option, or ``-R`` for short. Instead of changing the database, the command adds the equivalent Python API call to ``migrations.py`` as a new migration, after checking it against the database in a dry run. ``--record-to`` writes to a specific file, and ``--append`` adds a step to the most recent migration instead of creating a new one. See :ref:`migrations_record`.
+- New ``sqlite-utils create-migration`` command for adding an empty migration to ``migrations.py``. ``create-migration --from-schema`` creates a first migration that recreates the schema of an existing database. See :ref:`migrations_create` and :ref:`migrations_bootstrap`.
+- New ``sqlite-utils migrate --dry-run`` option, which applies pending migrations inside a transaction that is then rolled back, to check that they apply cleanly. In Python, use ``migrations.apply(db, dry_run=True)`` or the new :func:`~sqlite_utils.migrations.dry_run` context manager. See :ref:`migrations_dry_run`.
+- New :class:`~sqlite_utils.migrations.MigrationsFile` class for adding migrations to a ``migrations.py`` file from Python, and :func:`~sqlite_utils.migrations.schema_migration_source` function for generating a migration from an existing database. See :ref:`migrations_file`.
+- ``sqlite-utils migrate`` no longer finds ``migrations.py`` files in directories whose names start with a ``.``, in ``node_modules`` directories or in Python virtual environments, so files belonging to installed packages are not picked up. See :ref:`migrations_running`.
+
+Fixes:
+
+- ``table.upsert()`` and ``table.upsert_all()`` now use ``INSERT ... ON CONFLICT DO UPDATE`` on SQLite 3.24 to 3.34. Previously ``db.supports_on_conflict`` was ``False`` on those versions, so upserts fell back to ``INSERT OR IGNORE`` and silently skipped new rows that violated a ``NOT NULL`` constraint instead of raising an error. (:issue:`976`)
+- ``table.insert_all()`` and ``table.upsert_all()`` with rows provided as lists now work with ``hash_id=`` and ``hash_id_columns=``. Previously no hash was calculated and each value was stored one column to the left. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`997`, `#998 <https://github.com/simonw/sqlite-utils/pull/998>`__)
+- ``sqlite-utils insert`` now rejects JSON input that is a single value such as ``""`` or ``null``, rather than an object or an array. Previously ``--truncate`` with that input deleted all existing rows. Thanks, `xudukongju <https://github.com/xudukongju>`__. (:issue:`978`, `#979 <https://github.com/simonw/sqlite-utils/pull/979>`__)
+- NumPy booleans such as ``np.bool_(True)`` are now stored as SQLite integers. Previously they were stored as ``BLOB`` values, or raised a ``KeyError`` when used to create a new column. Thanks, `HendyGH <https://github.com/HendyGH>`__. (:issue:`974`, `#1004 <https://github.com/simonw/sqlite-utils/pull/1004>`__)
+- ``sqlite-utils insert-files --text`` now reads files as UTF-8 by default, as documented. Previously it used the system's locale encoding. Thanks, `zhengyu chen <https://github.com/Mint0424>`__. (:issue:`952`, `#953 <https://github.com/simonw/sqlite-utils/pull/953>`__)
+- ``sqlite-utils insert --stop-after 0`` and ``sqlite-utils upsert --stop-after 0`` now insert no rows. Previously they inserted every row. Thanks, `Chen Yufeiyang <https://github.com/feiiiiii5>`__. (:issue:`1020`, `#1021 <https://github.com/simonw/sqlite-utils/pull/1021>`__)
+
+Other changes:
+
+- Dropped support for Python 3.10, which reached end of life in October 2026. Python 3.15 is now listed as supported.
+
+.. _v4_2_2:
+
+4.2.2 (2026-11-29)
+------------------
+
+Fixes for ``upsert()`` and ``upsert_all()``:
+
+- ``table.upsert_all()`` no longer overwrites existing values with ``NULL`` when records in the same batch have different keys. Each record now only updates the columns it provides. (:issue:`873`)
+- ``table.upsert()`` and ``table.upsert_all()`` no longer raise ``IntegrityError`` when updating an existing row with a record that omits a ``NOT NULL`` column that has no default. An upsert that would create a new row without that column still raises the error. (:issue:`878`)
+- SQL ``conversions=`` are now applied once when an upsert updates an existing row. Previously they were applied twice, so a conversion such as ``? * 100`` stored the wrong value. Thanks, `Sanidhya Saluja <https://github.com/sanidhyasaluja>`__. (:issue:`946`, `#947 <https://github.com/simonw/sqlite-utils/pull/947>`__)
+
+Fixes for full-text search:
+
+- ``table.enable_fts(..., fts_version="FTS4", create_triggers=True)`` now creates triggers that work. Previously any update or delete of an indexed row raised ``sqlite3.OperationalError: SQL logic error``. Existing FTS4 tables keep their old triggers until you run ``table.enable_fts(..., replace=True)`` or ``sqlite-utils enable-fts ... --replace``. With the new FTS4 triggers a row that is skipped by ``UPDATE OR IGNORE`` is removed from the search index. Thanks, `Caldera <https://github.com/Muguett-DBY>`__. (:issue:`922`, `#923 <https://github.com/simonw/sqlite-utils/pull/923>`__)
+- ``table.detect_fts()`` no longer treats ``_`` and ``%`` in a table name as wildcards, which could cause ``table.search()`` to use the search index belonging to a different table. Thanks, `Ilya Khalafi <https://github.com/IlyaKhalafi>`__. (:issue:`930`, `#931 <https://github.com/simonw/sqlite-utils/pull/931>`__)
+- ``table.enable_fts()``, ``table.search()`` and ``table.search_sql()`` now accept an iterator or generator of column names. Thanks, `Syed Ahnaf Raza <https://github.com/syahra712>`__. Thanks, `Pengyi Peng <https://github.com/pengpengyi92>`__. (:issue:`902`, `#903 <https://github.com/simonw/sqlite-utils/pull/903>`__, :issue:`942`, `#943 <https://github.com/simonw/sqlite-utils/pull/943>`__)
+
+Other fixes:
+
+- Carriage returns inside quoted CSV and TSV fields are now preserved on import. Previously ``\r\n`` and ``\r`` inside a quoted value were stored as ``\n``. This affects ``sqlite-utils insert --csv``, ``--tsv``, ``sqlite-utils memory`` and ``rows_from_file()``. Thanks, `Agustin Saiz <https://github.com/agustin18>`__. (:issue:`895`, `#897 <https://github.com/simonw/sqlite-utils/pull/897>`__)
+- ``table.transform()`` now preserves ``COLLATE`` clauses on columns. Previously a ``TEXT COLLATE NOCASE`` column silently became case-sensitive after any transform. Thanks, `Yewan Moon <https://github.com/Mo0nl19ht>`__. (:issue:`954`, `#955 <https://github.com/simonw/sqlite-utils/pull/955>`__)
+- ``table.transform(not_null={"column": False})`` no longer adds a ``NOT NULL`` constraint to a column that was already nullable. (:issue:`944`)
+- Calling ``table.convert()`` more than once with different callables that share a name, such as two ``dict.get`` methods, now runs the correct callable each time. Thanks, `Zihan Dai <https://github.com/PDGGK>`__. (:issue:`910`, `#911 <https://github.com/simonw/sqlite-utils/pull/911>`__)
+- numpy integer and floating point scalars such as ``np.int64(5)`` are now stored as SQLite integers and floats. Previously they were stored as ``BLOB`` values. Thanks, `Tanbir Hossain Ramim <https://github.com/TanbirRamim>`__. (:issue:`876`, `#877 <https://github.com/simonw/sqlite-utils/pull/877>`__)
+- ``table.analyze_column()`` and ``sqlite-utils analyze-tables`` now handle columns containing ``NULL`` values correctly. They previously reported wrong counts, could raise ``TypeError`` when counts were tied and could omit values from the results. ``analyze-tables --save`` now stores a JSON ``null`` for a null value where it used to store the string ``"None"``. (:issue:`887`)
+- ``rows_from_file()`` now respects ``ignore_extras=`` and ``extras_key=`` for TSV files and for files where the format is detected automatically. (:issue:`892`)
+- ``table.insert_all(..., truncate=True)`` and ``sqlite-utils insert --truncate`` now delete the existing rows when the new input is empty, for example a JSON ``[]`` or a CSV file with only a header row. Previously the existing rows were left in place. Thanks, `Peter Olkhovets <https://github.com/peterolkhov>`__. (:issue:`935`, `#936 <https://github.com/simonw/sqlite-utils/pull/936>`__)
+- ``sqlite-utils rows --limit 0`` now returns no rows. Previously it returned every row in the table. Thanks, `LucioLiu <https://github.com/LucioLiu>`__. (:issue:`964`, `#965 <https://github.com/simonw/sqlite-utils/pull/965>`__)
+- ``rows_from_file()`` now closes the buffered reader it creates when detecting the format of a JSON file, avoiding a ``ResourceWarning``.
+
+.. _v4_2_1:
+
+4.2.1 (2026-08-13)
+------------------
+
+- Fix for ``No module named 'typing_extensions'`` crashing bug accidentally shipped in version 4.2. (:issue:`842`)
+
+.. _v4_2:
+
+4.2 (2026-08-13)
+----------------
+
+- New ``table.checks``, ``table.column_checks`` and ``table.table_checks`` introspection properties expose column-level and table-level ``CHECK`` constraints. (:issue:`834`)
+- New ``sqlite_utils.ANY`` marker type for creating and introspecting SQLite ``ANY`` columns. The Python API and CLI can create, add and transform these columns, and ``table.transform()`` and ``table.extract()`` now preserve ``ANY`` columns and their values in ``STRICT`` tables. (:issue:`790`)
+- ``table.default_values`` now unescapes doubled single quotes in string defaults, so a default such as ``'O''Brien'`` is returned as ``"O'Brien"``. Thanks, `ikatyal2110 <https://github.com/ikatyal2110>`__. (`#811 <https://github.com/simonw/sqlite-utils/pull/811>`__)
+- ``table.default_values`` now decodes unquoted ``TRUE``, ``FALSE`` and ``NULL`` default literals as ``True``, ``False`` and ``None`` respectively. (:issue:`836`)
+- ``table.enable_fts(..., tokenize=...)`` and ``sqlite-utils enable-fts --tokenize`` now safely quote the tokenizer argument, preventing a crafted value from injecting additional SQL. Thanks, `Bunlong Heng <https://github.com/bunlongheng>`__. (`#828 <https://github.com/simonw/sqlite-utils/pull/828>`__)
+- ``rows_where()``, ``pks_and_rows_where()``, ``search()`` and ``search_sql()`` now support ``offset=`` without requiring ``limit=``. The ``sqlite-utils rows --offset`` option now works without ``--limit`` too. Thanks, `ethanhawkes-gif <https://github.com/ethanhawkes-gif>`__. (:issue:`816`, `#821 <https://github.com/simonw/sqlite-utils/pull/821>`__)
+- Empty or whitespace-only input passed to ``rows_from_file()`` is now handled as an empty CSV file instead of raising ``csv.Error``. Thanks, `Rami Abdelrazzaq <https://github.com/RamiNoodle733>`__. (:issue:`808`, `#837 <https://github.com/simonw/sqlite-utils/pull/837>`__)
+- ``sqlite-utils convert --dry-run`` now works for table and column names containing closing square brackets. (:issue:`829`)
+- ``table.indexes`` and ``table.xindexes`` now work for table, index and column names containing double quotes. This also fixes ``table.transform()`` for tables with those identifiers. Thanks, `nyxst4ck <https://github.com/nyxst4ck>`__. (:issue:`824`, `#825 <https://github.com/simonw/sqlite-utils/pull/825>`__)
+- Improved type annotations throughout the package and added Pyright regression checks to CI. (:issue:`833`)
+- Changing a ``TEXT`` column to ``INTEGER``, ``FLOAT`` or ``REAL`` using ``table.transform()`` or ``sqlite-utils transform`` now converts exact empty strings to ``NULL``. Previously they remained empty strings in the numeric column. Thanks, `ikatyal2110 <https://github.com/ikatyal2110>`__. (:issue:`488`, `#805 <https://github.com/simonw/sqlite-utils/pull/805>`__)
+
+``table.transform()`` can handle many more edge-cases:
+
+- ``table.transform()`` now preserves column-level and composite ``UNIQUE`` constraints, including constraint names, collations, sort order and ``ON CONFLICT`` behavior. Renaming columns updates those constraints, while dropping any constituent column removes the entire constraint. (:issue:`762`)
+- ``table.transform()`` now preserves ``AUTOINCREMENT`` primary keys and their sequence high-water marks. Previously a transform removed ``AUTOINCREMENT`` and could reuse deleted row IDs. (:issue:`602`)
+- ``table.transform()`` now preserves ``CHECK`` constraints, including comments within their expressions. Renaming a column rewrites identifier references in checks without changing string literals or function names. Dropping a column drops a check owned by that column, and raises ``TransformError`` if a remaining check depends on it. (:issue:`762`)
+- ``table.transform()`` now preserves comments immediately before or after column definitions. These comments move with the column if it is renamed or reordered, and are removed if the column is dropped. (:issue:`762`)
+- ``table.transform(rename=...)`` now preserves explicit indexes on renamed columns by dropping and recreating those indexes against the new column names. Previously this raised a ``TransformError``. (:issue:`822`)
+- ``table.transform()`` now works for tables that are referenced by views. Previously the ``ALTER TABLE ... RENAME TO`` step raised ``no such table`` if a view referenced the table being transformed. View definitions are left unchanged - see :ref:`python_api_transform_views`. This also fixes a bug where ``transform(keep_table=...)`` silently rewrote dependent views to point at the frozen backup table instead of the live one. (:issue:`831`)
+
+
+.. _v3_39_1:
+
+3.39.1 (2026-07-25)
+-------------------
+
+- Fixed a bug where ``table.delete_where()`` left the connection in an open transaction, causing deleted rows to be silently restored when the connection was closed. (:issue:`815`)
+
+.. _v4_1_1:
+
+4.1.1 (2026-07-12)
+------------------
+
+- ``table.transform()`` now raises a ``TransactionError`` if called while a transaction is open with ``PRAGMA foreign_keys`` enabled and the table is referenced by foreign keys with destructive ``ON DELETE`` actions - ``CASCADE``, ``SET NULL`` or ``SET DEFAULT``. The pragma cannot be changed inside a transaction, so previously dropping the old table as part of the transform could fire those actions and silently delete or modify referencing rows. See :ref:`python_api_transform_foreign_keys_transactions` for details and workarounds. (:issue:`794`)
+- The :ref:`CLI <cli>` and :ref:`Python API <python_api>` documentation now cross-reference each other: CLI sections link to the equivalent Python API functionality and Python API sections link back to the corresponding CLI command. (:issue:`791`)
+
+.. _v4_1:
+
+4.1 (2026-07-11)
+----------------
+
+- ``sqlite-utils insert`` and ``sqlite-utils upsert`` now accept a ``--code`` option for :ref:`providing a block of Python code <cli_insert_code>` (or a path to a ``.py`` file) that defines a ``rows()`` function or ``rows`` iterable of rows to insert, as an alternative to importing from a file. (:issue:`684`)
+- ``sqlite-utils insert`` and ``sqlite-utils upsert`` now accept ``--type column-name type`` to :ref:`override the type automatically chosen when the table is created <cli_insert_csv_tsv_column_types>`. This is useful for CSV or TSV columns such as ZIP codes that look like integers but should be stored as ``TEXT`` to preserve leading zeros. (:issue:`131`)
+- New ``table.drop_index(name)`` method and ``sqlite-utils drop-index`` command for dropping an index by name. Both accept ``ignore=True``/``--ignore`` to ignore a missing index. (:issue:`626`)
+- ``sqlite-utils query`` can now read the SQL query from standard input by passing ``-`` in place of the query, for example ``echo "select * from dogs" | sqlite-utils query dogs.db -``. (:issue:`765`)
+- ``sqlite-utils upsert`` can now infer the primary key of an existing table, so ``--pk`` can be omitted when upserting into a table that already has a primary key.
+- ``table.transform()`` and ``table.transform_sql()`` now accept ``strict=True`` or ``strict=False`` to change a table's `SQLite strict mode <https://www.sqlite.org/stricttables.html>`__. Omitting the option preserves the existing mode. (:issue:`787`)
+- The ``sqlite-utils transform`` command now accepts ``--strict`` and ``--no-strict`` to change a table's strict mode. (:issue:`787`)
+
+.. _v4_0:
+
+4.0 (2026-07-07)
+----------------
+
+The 4.0 release includes some minor backwards-incompatible fixes (hence the major version number bump) and introduces three major new features:
+
+- :ref:`Database migrations <migrations>`, providing a structured mechanism for evolving a project's schema over time. (:issue:`752`)
+- :ref:`Nested transaction support <python_api_atomic>` via ``db.atomic()``, plus numerous improvements to how transactions work across the library. (:issue:`755`)
+- Support for :ref:`compound foreign keys <python_api_compound_foreign_keys>`, including creation, transformation and introspection through :ref:`table.foreign_keys <python_api_introspection_foreign_keys>`. (:issue:`594`)
+
+Other notable changes include:
+
+- Upserts now use SQLite's ``INSERT ... ON CONFLICT ... DO UPDATE SET`` syntax, detect existing table primary keys automatically and reject records that are missing required primary key values. (:issue:`652`)
+- ``db.query()`` now executes immediately and rejects statements that do not return rows; use ``db.execute()`` for writes and DDL.
+- CSV and TSV imports now detect column types by default, while inserts into existing tables preserve those tables' column types. (:issue:`679`)
+- Foreign key handling now preserves ``ON DELETE``/``ON UPDATE`` actions during transforms and resolves referenced primary keys more accurately. (:issue:`530`)
+- Column names passed to Python API methods are now matched case-insensitively, mirroring SQLite's own identifier behavior. (:issue:`760`)
+- The command-line tool now emits UTF-8 JSON output by default, with ``--ascii`` available to restore escaped output. (:issue:`625`)
+- ``table.extract()`` and ``extracts=`` no longer create lookup table records for all-``null`` values. (:issue:`186`)
+
+See :ref:`upgrading_3_to_4` for details on backwards-incompatible changes.
+
+The detailed release notes for the features and fixes shipped during the 4.0 pre-release cycle are available in :ref:`4.0a0 <v4_0a0>`, :ref:`4.0a1 <v4_0a1>`, :ref:`4.0rc1 <v4_0rc1>`, :ref:`4.0rc2 <v4_0rc2>`, :ref:`4.0rc3 <v4_0rc3>` and :ref:`4.0rc4 <v4_0rc4>`.
+
+Bug fixes since 4.0rc4
+~~~~~~~~~~~~~~~~~~~~~~
+
+- Fixed 4.0 regressions in ``insert``/``upsert`` against tables that use SQLite's implicit ``rowid`` primary key. Passing ``pk="rowid"``, ``pk="_rowid_"`` or ``pk="oid"`` now works again for rowid tables, and ``last_pk`` is set correctly. (:issue:`781`)
+- Fixed ``insert(..., ignore=True)`` and ``insert_all(..., ignore=True)`` so an ignored insert that conflicts with an existing primary key row now reports that existing row in ``last_rowid`` and ``last_pk`` where possible. This also works for compound primary keys and list-mode inserts. (:issue:`783`)
+
+.. _v4_0rc4:
+
+4.0rc4 (2026-07-06)
+-------------------
+
+- **Breaking change**: ``table.extract()`` - and the ``sqlite-utils extract`` command - no longer extract rows where every extracted column is ``null``. Those rows now keep a ``null`` value in the new foreign key column instead of pointing at an all-``null`` record in the lookup table. When extracting multiple columns, rows are still extracted if at least one of the columns has a value. (:issue:`186`)
+- The ``extracts=`` option to ``table.insert()`` and friends no longer creates a lookup table record for ``None`` values - the column value stays ``null``. Previously every batch of inserted rows containing a ``None`` value would add a duplicate ``null`` record to the lookup table.
+- Fixed a bug where ``table.lookup()`` inserted a duplicate row on every call if any of the lookup values were ``None``. Lookup values are now compared using ``IS`` so that ``None`` values match existing rows correctly.
+- JSON output from the command-line tool no longer escapes non-ASCII characters, so ``sqlite-utils data.db "select '日本語' as text"`` now outputs ``[{"text": "日本語"}]``. This matches how values were already stored by ``insert`` and how CSV/TSV output already behaved. A new ``--ascii`` option restores the previous behavior of escaping non-ASCII characters, for output destinations that cannot handle UTF-8 - see :ref:`cli_query_json_ascii`. The option is available on the ``query``, ``rows``, ``search``, ``tables``, ``views``, ``triggers``, ``indexes`` and ``memory`` commands. The ``convert --multi --dry-run`` preview and ``plugins`` output also no longer escape non-ASCII characters. (:issue:`625`)
+- ``--no-headers`` now omits the header row from ``--fmt`` and ``--table`` output, not just CSV and TSV output. (:issue:`566`)
+- ``table.insert_all(..., pk=...)`` now raises ``InvalidColumns`` if ``pk=`` names columns that do not exist in an existing table. Previously this behaved inconsistently, with single-row inserts raising a ``KeyError`` while other row counts succeeded. (:issue:`732`)
+- Fixed an ``IndexError`` from ``table.insert(..., pk=..., ignore=True)`` when an ignored insert followed writes to another table on the same connection. ``last_pk`` is now populated from the explicit primary key value instead of looking up a stale ``lastrowid``. (:issue:`554`)
+- Fixed a bug where a failed write statement executed with ``db.execute()`` left the driver's implicit transaction open. Every subsequent write then joined that phantom transaction, which nothing committed, so their work was silently rolled back when the connection was closed. The implicit transaction opened by a failed statement is now rolled back before the exception is raised. A failed write inside a transaction opened with ``db.begin()`` or ``db.atomic()`` leaves that transaction open and untouched, as before.
+- Fixed a bug where transaction-control statements prefixed with an empty statement - ``db.query("; COMMIT")`` - or a UTF-8 byte order mark slipped past the check that rejects them, committing the caller's open transaction before raising a confusing ``OperationalError``. The keyword scanner used by ``db.query()`` and ``db.execute()`` now skips leading ``;`` and byte order marks, matching what the ``sqlite3`` driver tolerates before the first token, so these statements are rejected with a ``ValueError`` without being executed. The same fix means ``db.execute("; BEGIN")`` no longer auto-commits the transaction it just opened.
+- Documented a limitation of ``db.query()``: a ``PRAGMA`` statement that returns no rows raises a ``ValueError`` but still takes effect, because PRAGMA statements run outside the savepoint guard used to roll back other rejected statements. Use ``db.execute()`` for row-less PRAGMA statements.
+- Fixed exception masking when a statement destroys the enclosing transaction. An error such as a ``RAISE(ROLLBACK)`` trigger or ``INSERT OR ROLLBACK`` conflict rolls back the whole transaction, destroying every savepoint - the cleanup in ``db.atomic()`` and ``db.query()`` then failed with ``OperationalError: no such savepoint`` (or ``cannot rollback - no transaction is active``), hiding the original ``IntegrityError`` from code that tried to catch it. Cleanup now checks whether a transaction is still open first, so the original exception propagates.
+- ``sqlite-utils migrate --list`` is now read-only even when the migrations file uses the legacy ``sqlite_migrate.Migrations`` class, whose listing methods create the ``_sqlite_migrations`` table as a side effect. The listing now runs inside a transaction that is rolled back.
+- ``sqlite-utils insert ... --pk <missing column>`` and ``sqlite-utils extract <missing column>`` now show a clean ``Error:`` message instead of a raw Python traceback. The ``extract`` command also shows a clean error when pointed at a view.
+- Fixed a bug where running ``table.extract()`` more than once against the same lookup table inserted duplicate rows for values containing ``null`` - SQLite unique indexes treat ``NULL`` values as distinct, so ``INSERT OR IGNORE`` alone could not dedupe them. Each repeat extract added another copy that nothing referenced. The insert now uses an ``IS``-based ``NOT EXISTS`` guard so ``null``-containing rows match existing lookup rows.
+- ``db.add_foreign_keys()`` no longer silently ignores requested ``ON DELETE``/``ON UPDATE`` actions when a foreign key with the same columns already exists - it raises ``AlterError`` suggesting ``table.transform()``, since the actions of an existing foreign key cannot be changed in place. Exact duplicates, including actions, are still skipped so repeated calls stay idempotent. The method also now validates that compound foreign keys have the same number of columns on both sides, instead of silently discarding the extra columns.
+- ``db.ensure_autocommit_on()`` now raises ``TransactionError`` if called while a transaction is open. Assigning ``isolation_level`` commits any pending transaction as a side effect, so entering the block silently committed the caller's open transaction and made a later ``rollback()`` a no-op.
+- ``sqlite-utils migrate --stop-before`` now exits with an error if the named migration has already been applied. Previously the name passed validation but was only checked against pending migrations, so every migration after it was silently applied - the exact outcome ``--stop-before`` exists to prevent. ``Migrations.apply(db, stop_before=...)`` raises ``ValueError`` in the same situation, before applying anything.
+- Fixed a regression where ``table.insert(..., pk=..., alter=True)`` raised ``InvalidColumns`` if the primary key column did not exist in the table yet. With ``alter=True`` the check now waits until the record keys are known, so a pk column supplied by the records is added by the alter as it was in 3.x. A pk column found in neither the table nor the records still raises ``InvalidColumns``.
+- Fixed a bug where inserting CSV or TSV data into an existing table rewrote that table's column types to match the incoming file. Type detection is the default in 4.0, so ``sqlite-utils insert data.db places places.csv --csv`` against a table with a ``TEXT`` zip code column would convert the column to ``INTEGER`` and corrupt values with leading zeros - ``"01234"`` became ``1234``. Detected types are now only applied when the ``insert`` or ``upsert`` command creates the table.
+- Fixed ``pks_and_rows_where()`` raising ``AttributeError`` when called on a view, and no longer double-quotes the synthesized ``rowid`` column in its generated SQL - SQLite turns a double-quoted identifier that does not resolve into a string literal, which on a view produced a confusing ``KeyError`` instead of the ``OperationalError`` raised in 3.x. Compound primary keys returned by this method now follow ``PRIMARY KEY`` declaration order.
+- The ``foreign_keys=`` argument to ``create()`` and ``insert()`` accepts a mixed list of ``ForeignKey`` objects, tuples and column name strings again. In 4.0 pre-releases mixing ``ForeignKey`` objects with tuples raised a ``ValueError`` - a regression from 3.x, where ``ForeignKey`` was a ``namedtuple`` and passed the tuple checks.
+- ``ForeignKey`` objects are hashable again. The 4.0 change from ``namedtuple`` to dataclass accidentally made them unhashable, breaking patterns like ``set(table.foreign_keys)`` that worked in 3.x. ``ForeignKey`` is now a frozen dataclass - immutable and hashable, like the namedtuple was.
+- Fixed a bug where compound primary key columns were returned in table column order instead of ``PRIMARY KEY`` declaration order. For a table declared as ``CREATE TABLE other (b TEXT, a TEXT, PRIMARY KEY (a, b))`` an implicit ``FOREIGN KEY (x, y) REFERENCES other`` was introspected as referencing ``(b, a)`` when SQLite resolves it as ``(a, b)`` - running ``transform()`` on such a table then rewrote the schema with the inverted column order, silently reversing the meaning of the constraint and causing foreign key errors on valid data. ``table.pks``, compound foreign key guessing and ``transform()`` now all use the primary key declaration order, and ``transform()`` no longer reorders a compound ``PRIMARY KEY (b, a)`` into table column order.
+
+.. _v4_0rc3:
+
+4.0rc3 (2026-07-05)
+-------------------
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- :ref:`table.foreign_keys <python_api_introspection_foreign_keys>` now returns ``ForeignKey`` objects that are dataclasses rather than ``namedtuple`` instances, so they can no longer be unpacked or indexed as ``(table, column, other_table, other_column)`` tuples - access their fields by name instead. Compound (multi-column) foreign keys are now represented as a single ``ForeignKey`` with ``is_compound=True`` and populated ``columns``/``other_columns`` tuples, where ``column`` and ``other_column`` are ``None``. Previously they were returned as one ``ForeignKey`` per column, misleadingly suggesting several independent foreign keys. See :ref:`upgrading_3_to_4` for details. (:issue:`594`)
+- Removed support for using ``sqlean.py`` as a drop-in replacement for the Python standard library ``sqlite3`` module. ``sqlite-utils`` will now use ``pysqlite3`` if it is installed, otherwise it will use ``sqlite3`` from the standard library.
+- The ``db.ensure_autocommit_off()`` context manager has been renamed to ``db.ensure_autocommit_on()``, because the old name described the opposite of what it did. The method temporarily puts the connection into driver-level autocommit mode - by setting ``isolation_level = None`` - so that statements such as ``PRAGMA journal_mode=wal`` can run outside of an implicit transaction. (:issue:`705`)
+
+Compound foreign key support
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Tables can now be created with :ref:`compound foreign keys <python_api_compound_foreign_keys>`, by passing tuples of column names in ``foreign_keys=``: ``foreign_keys=[(("campus_name", "dept_code"), "departments")]``. The referenced columns default to the compound primary key of the other table. Compound keys are rendered as table-level ``FOREIGN KEY`` constraints in the generated schema.
+- ``table.transform()`` now preserves compound foreign keys, applying any column renames to them. Dropping a column that is part of a compound foreign key drops the whole constraint, matching the existing single-column behavior. ``drop_foreign_keys=`` accepts a bare column name - dropping any foreign key that column participates in - or a tuple of columns to target a compound key precisely.
+- ``table.add_foreign_key()`` and ``db.add_foreign_keys()`` accept tuples of column names to add a compound foreign key to an existing table.
+- ``db.index_foreign_keys()`` creates a single composite index for a compound foreign key.
+
+Other foreign key improvements
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``ForeignKey`` now exposes ``on_delete`` and ``on_update`` fields reflecting the foreign key's ``ON DELETE``/``ON UPDATE`` actions, and ``table.transform()`` preserves those actions. Previously a transform silently stripped clauses such as ``ON DELETE CASCADE`` from the table schema.
+- ``table.add_foreign_key()`` accepts new ``on_delete=`` and ``on_update=`` parameters for creating foreign keys with actions, e.g. ``table.add_foreign_key("author_id", "authors", "id", on_delete="CASCADE")``. (:issue:`530`)
+- Foreign keys declared as ``REFERENCES other_table`` with no explicit column are now resolved to the other table's primary key by ``table.foreign_keys``, instead of reporting ``other_column=None``.
+- Fixed a ``TypeError`` when sorting ``ForeignKey`` objects where some were compound.
+
+Case-insensitive column matching
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Column names passed to Python API methods are now matched against the table schema case-insensitively, mirroring how SQLite itself treats identifiers. Previously many methods accepted mixed-case identifiers in the SQL they generated but then failed - or silently did nothing - when performing Python-side comparisons against the schema. (:issue:`760`) Fixes include:
+
+- ``table.insert()`` and ``table.upsert()`` now populate ``table.last_pk`` correctly when the ``pk=`` argument uses different casing to the table schema or the record keys - previously this raised a ``KeyError`` after the row had already been written.
+- Upserts no longer raise or misbehave when the casing of ``pk=`` differs from the casing of the record keys. The primary key columns are correctly excluded from the generated ``DO UPDATE SET`` clause.
+- ``table.transform()`` arguments ``types=``, ``rename=``, ``drop=``, ``pk=``, ``not_null=``, ``defaults=``, ``column_order=`` and ``drop_foreign_keys=`` all resolve column names case-insensitively. Previously options like ``rename={"name": "title"}`` against a column called ``Name`` were silently ignored.
+- ``db.create_table(..., transform=True)`` now recognizes existing columns that differ only by case, instead of attempting to add them again and failing with ``duplicate column name``. The casing used in the existing schema is preserved.
+- ``table.lookup()`` returns the primary key value even if ``pk=`` casing differs from the schema, and recognizes existing unique indexes case-insensitively instead of creating redundant ones.
+- ``table.extract()`` and ``table.convert()`` - including ``multi=True`` and ``output=`` - accept column names in any casing.
+- Foreign key columns are validated and recorded using the casing of the actual schema columns, in ``foreign_keys=`` when creating tables, ``db.add_foreign_keys()``, ``table.add_foreign_key()`` and ``table.add_column(fk_col=...)``. Duplicate foreign key detection is also case-insensitive.
+- ``table.create()`` with ``pk=``, ``not_null=``, ``defaults=`` or ``column_order=`` referencing columns using different casing no longer creates an unwanted extra primary key column or raises a ``ValueError``.
+
+Everything else
+~~~~~~~~~~~~~~~
+
+- Fixed a bug where ``table.transform()`` could convert ``DEFAULT TRUE``, ``DEFAULT FALSE`` and ``DEFAULT NULL`` column defaults into quoted string defaults when rebuilding a table. Thanks, `Vincent Gao <https://github.com/gaoflow>`__. (`#764 <https://github.com/simonw/sqlite-utils/pull/764>`__)
+
+.. _v4_0rc2:
+
+4.0rc2 (2026-07-04)
+-------------------
+
+Breaking changes:
+
+- Write statements executed with ``db.execute()`` are now committed automatically, unless a transaction is already open in which case they join it. Previously they opened an implicit transaction that stayed open until something committed it - writes appeared to work when read on the same connection but were silently rolled back when the connection closed. Code that relied on rolling back uncommitted ``db.execute()`` writes should use the new ``db.begin()`` method to open an explicit transaction first. The transaction model is documented in full at :ref:`python_api_transactions`.
+- ``db.query()`` now executes its SQL as soon as it is called, rather than waiting until the returned generator is first iterated. Rows are still fetched lazily during iteration. SQL errors are now raised at the call site, statements such as ``INSERT ... RETURNING`` are executed and committed immediately without needing to iterate over their results, and passing a statement that returns no rows - previously a silent no-op - now raises a ``ValueError`` recommending ``db.execute()`` instead. A statement rejected this way is rolled back before the error is raised, so it has no effect on the database.
+- Python API validation errors now raise ``ValueError`` instead of ``AssertionError``. Previously invalid arguments - such as ``create_table()`` with no columns, ``transform()`` on a table that does not exist, or passing both ``ignore=True`` and ``replace=True`` - were rejected using bare ``assert`` statements, which are silently skipped when Python runs with the ``-O`` flag. Code that caught ``AssertionError`` for these cases should catch ``ValueError`` instead.
+- ``table.upsert()`` and ``table.upsert_all()`` now raise ``PrimaryKeyRequired`` if a record is missing a value for any primary key column, or has a value of ``None`` for one. Previously such records - which can never match an existing row - were quietly inserted as brand new rows, or triggered a confusing ``KeyError`` after the insert had already taken place.
+- ``db.enable_wal()`` and ``db.disable_wal()`` now raise a ``sqlite_utils.db.TransactionError`` if called while a transaction is open. Previously they would silently commit the open transaction as a side effect of changing the journal mode, breaking the rollback guarantee of ``db.atomic()`` and of user-managed transactions.
+- The ``View`` class no longer has an ``enable_fts()`` method. It existed only to raise ``NotImplementedError``, since full-text search is not supported for views - calling it now raises ``AttributeError`` instead, and the method no longer appears in the API reference. The ``sqlite-utils enable-fts`` command shows a clean error when pointed at a view.
+- The no-op ``-d/--detect-types`` flag has been removed from the ``insert`` and ``upsert`` commands. Type detection has been the default for CSV/TSV data since 4.0a1, so the flag did nothing - invocations using it should simply drop it. ``--no-detect-types`` remains available to disable detection.
+- ``Database()`` now raises a ``sqlite_utils.db.TransactionError`` if passed a connection created with the Python 3.12+ ``sqlite3.connect(..., autocommit=True)`` or ``autocommit=False`` options. ``commit()`` and ``rollback()`` behave differently on those connections, which previously caused every write made by the library to be silently discarded when the connection closed.
+
+Everything else:
+
+- Fixed a bug where ``table.delete_where()``, ``table.optimize()`` and ``table.rebuild_fts()`` did not commit their changes, leaving the connection inside an open transaction. Their work - and any subsequent writes - could then be silently rolled back when the connection was closed. All three now use ``db.atomic()``, consistent with the other write methods.
+- The ``sqlite-utils drop-table`` command now refuses to drop a view, and ``drop-view`` refuses to drop a table. Previously each would silently drop the wrong type of object if the name matched. Both now exit with an error suggesting the correct command to use.
+- Migrations applied by the new :ref:`migrations system <migrations>` now run inside a transaction, together with the record of the migration having been applied. If a migration raises an exception its changes are rolled back and it stays pending, so it can be safely re-applied after the error is fixed. Migrations that cannot run inside a transaction, such as those executing ``VACUUM``, can opt out using ``@migrations(transactional=False)`` - see :ref:`migrations_transactions`.
+- ``table.upsert()`` and ``table.upsert_all()`` now detect the primary key or compound primary key of an existing table, so the ``pk=`` argument is no longer required when upserting into a table that already has a primary key.
+- ``db.table(table_name).insert({})`` can now be used to insert a row consisting entirely of default values into an existing table, using ``INSERT INTO ... DEFAULT VALUES``. (:issue:`759`)
+- Improvements to the ``sqlite-utils migrate`` command: ``--stop-before`` values that do not match any known migration are now an error instead of being silently ignored, ``--stop-before`` now works correctly with migration files that still use the older ``sqlite_migrate.Migrations`` class, and ``--list`` is now a read-only operation that no longer creates the database file or the migrations tracking table. ``migrations.applied()`` now returns migrations in the order they were applied.
+- New ``db.begin()``, ``db.commit()`` and ``db.rollback()`` methods for taking manual control of transactions, as an alternative to the ``db.atomic()`` context manager.
+- New documentation: :ref:`python_api_transactions` describes how transactions work and when changes are committed, and a new :ref:`upgrading` page details the changes needed to move between major versions.
+
+.. _v4_0rc1:
+
+4.0rc1 (2026-06-21)
+-------------------
+
+- New :ref:`database migrations system <migrations>`, incorporating functionality that was previously provided by the separate `sqlite-migrate <https://github.com/simonw/sqlite-migrate>`__ plugin. Define migration sets using the new :class:`sqlite_utils.Migrations` class and apply them using the ``sqlite-utils migrate`` command or the :ref:`migrations Python API <migrations_python>`. (:issue:`752`)
+- New ``db.atomic()`` :ref:`context manager providing nested transaction support <python_api_atomic>` using SQLite transactions and savepoints. Internal multi-step operations such as ``table.transform()`` now use this mechanism to avoid unexpectedly committing an existing transaction. (:issue:`755`)
+- ``Database`` objects can now be :ref:`used as context managers <python_api_close>`, automatically closing the connection when the ``with`` block exits. The CLI also now closes database and file handles more reliably, resolving a number of ``ResourceWarning`` warnings. (:issue:`692`)
+- The ``sqlite-utils convert`` command can now accept a direct callable reference such as ``r.parsedate`` or ``json.loads --import json`` as the conversion code, as an alternative to calling it explicitly with ``r.parsedate(value)``. (:issue:`686`)
+- Fixed a bug where CSV or TSV files with only a header row could crash ``sqlite-utils insert`` and ``sqlite-utils memory`` when type detection was enabled. Thanks, `Rami Abdelrazzaq <https://github.com/RamiNoodle733>`__. (:issue:`702`, `#707 <https://github.com/simonw/sqlite-utils/pull/707>`__)
+- Fixed a bug where installed plugins could be loaded while running the test suite, despite the test-mode safeguard that disables plugin loading. Thanks, `Rami Abdelrazzaq <https://github.com/RamiNoodle733>`__. (:issue:`713`, `#719 <https://github.com/simonw/sqlite-utils/pull/719>`__)
+- ``table.detect_fts()`` now recognizes legacy FTS virtual tables that quote the ``content=`` table name using square brackets, allowing ``table.enable_fts(..., replace=True)`` to replace them correctly. (:issue:`694`)
+- Now depends on Click 8.3.1 or later, removing compatibility workarounds for Click's ``Sentinel`` default values. (:issue:`666`)
+- Improved type annotations throughout the package, with ``ty`` now run in CI. (:issue:`697`)
+- Development tooling now uses ``uv`` dependency groups, with separate ``dev`` and ``docs`` groups. (:issue:`691`)
+- The test suite now runs against Python 3.15-dev. (:issue:`738`)
+
 .. _v3_39:
 
 3.39 (2025-11-24)
 -----------------
 
 - Fixed a bug with ``sqlite-utils install`` when the tool had been installed using ``uv``. (:issue:`687`)
-- The ```--functions``` argument now optionally accepts a path to a Python file as an alternative to a string full of code, and can be specified multiple times - see :ref:`cli_query_functions`.  (:issue:`659`)
-- ``sqlite-utils`` now requires on Python 3.10 or higher.
+- The ``--functions`` argument now optionally accepts a path to a Python file as an alternative to a string full of code, and can be specified multiple times - see :ref:`cli_query_functions`. (:issue:`659`)
+- ``sqlite-utils`` now requires Python 3.10 or higher.
 
 .. _v4_0a1:
 
@@ -182,7 +484,7 @@ This release introduces a new :ref:`plugin system <plugins>`. Read more about th
 - Conversion functions passed to :ref:`table.convert(...) <python_api_convert>` can now return lists or dictionaries, which will be inserted into the database as JSON strings. (:issue:`495`)
 - ``sqlite-utils install`` and ``sqlite-utils uninstall`` commands for installing packages into the same virtual environment as ``sqlite-utils``, :ref:`described here <cli_install>`. (:issue:`483`)
 - New :ref:`sqlite_utils.utils.flatten() <reference_utils_flatten>` utility function. (:issue:`500`)
-- Documentation on :ref:`using Just <contributing_just>` to run tests, linters and build documentation. 
+- Documentation on :ref:`using Just <contributing_just>` to run tests, linters and build documentation.
 - Documentation now covers the :ref:`release_process` for this package.
 
 .. _v3_29:

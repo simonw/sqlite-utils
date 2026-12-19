@@ -1,5 +1,6 @@
-import click
 import json
+
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -28,7 +29,7 @@ def test_memory_csv(tmpdir, sql_from, use_stdin):
             fp.write(content)
     result = CliRunner().invoke(
         cli.cli,
-        ["memory", csv_path, "select * from {}".format(sql_from), "--nl"],
+        ["memory", csv_path, f"select * from {sql_from}", "--nl"],
         input=input,
     )
     assert result.exit_code == 0
@@ -53,7 +54,7 @@ def test_memory_tsv(tmpdir, use_stdin):
         sql_from = "chickens"
     result = CliRunner().invoke(
         cli.cli,
-        ["memory", path, "select * from {}".format(sql_from)],
+        ["memory", path, f"select * from {sql_from}"],
         input=input,
     )
     assert result.exit_code == 0, result.output
@@ -79,7 +80,7 @@ def test_memory_json(tmpdir, use_stdin):
         sql_from = "chickens"
     result = CliRunner().invoke(
         cli.cli,
-        ["memory", path, "select * from {}".format(sql_from)],
+        ["memory", path, f"select * from {sql_from}"],
         input=input,
     )
     assert result.exit_code == 0, result.output
@@ -105,7 +106,7 @@ def test_memory_json_nl(tmpdir, use_stdin):
         sql_from = "chickens"
     result = CliRunner().invoke(
         cli.cli,
-        ["memory", path, "select * from {}".format(sql_from)],
+        ["memory", path, f"select * from {sql_from}"],
         input=input,
     )
     assert result.exit_code == 0, result.output
@@ -135,7 +136,7 @@ def test_memory_csv_encoding(tmpdir, use_stdin):
         CliRunner()
         .invoke(
             cli.cli,
-            ["memory", csv_path, "select * from {}".format(sql_from), "--nl"],
+            ["memory", csv_path, f"select * from {sql_from}", "--nl"],
             input=input,
         )
         .exit_code
@@ -154,6 +155,24 @@ def test_memory_csv_encoding(tmpdir, use_stdin):
         "latitude": -23.561,
         "longitude": -46.645,
     }
+
+
+def test_memory_csv_headers_only(tmpdir):
+    csv_path = str(tmpdir / "headers_only.csv")
+    with open(csv_path, "w") as fp:
+        fp.write("id,name,age\n")
+
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", csv_path, "", "--schema"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    assert result.output.strip() == (
+        'CREATE VIEW "t1" AS select * from "headers_only";\n'
+        'CREATE VIEW "t" AS select * from "headers_only";'
+    )
 
 
 @pytest.mark.parametrize("extra_args", ([], ["select 1"]))
@@ -209,7 +228,7 @@ def test_memory_save(tmpdir, extra_args):
     )
     assert result.exit_code == 0
     db = Database(save_to)
-    assert list(db["stdin"].rows) == [
+    assert list(db.table("stdin").rows) == [
         {"id": 1, "name": "Cleo"},
         {"id": 2, "name": "Bants"},
     ]
@@ -296,6 +315,58 @@ def test_memory_two_files_with_same_stem(tmpdir):
         ");\n"
         'CREATE VIEW "t2" AS select * from "data_2";\n'
     )
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("data.csv", "data.tsv", "data_2.csv"),
+        ("data.csv", "data_2.csv", "data.tsv"),
+    ],
+)
+def test_memory_generated_name_collides_with_input_stem(tmp_path, names):
+    paths = []
+    for index, name in enumerate(names, start=1):
+        path = tmp_path / name
+        path.write_text(f"source\n{index}\n")
+        paths.append(f"{path}:{path.suffix[1:]}")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            *paths,
+            "select source from t1 union all select source from t2 union all select source from t3",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"source": 1}, {"source": 2}, {"source": 3}]
+
+
+@pytest.mark.parametrize(
+    "stems, expected",
+    [
+        (("A", "a", "A_2"), ("A", "a_3", "A_2")),
+        (("Ä", "ä", "Ä_2"), ("Ä", "ä", "Ä_2")),
+    ],
+)
+def test_memory_stem_case_matches_sqlite_identifiers(tmp_path, stems, expected):
+    paths = []
+    for index, stem in enumerate(stems, start=1):
+        directory = tmp_path / str(index)
+        directory.mkdir()
+        path = directory / f"{stem}.csv"
+        path.write_text(f"source\n{index}\n")
+        paths.append(f"{path}:csv")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "memory",
+            *paths,
+            "select name from sqlite_master where type = 'table' order by rowid",
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    assert [row["name"] for row in json.loads(result.output)] == list(expected)
 
 
 def test_memory_functions():

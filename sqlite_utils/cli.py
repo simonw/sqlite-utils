@@ -1,72 +1,66 @@
 import base64
-from typing import Any
-import click
-from click_default_group import DefaultGroup  # type: ignore
-from datetime import datetime, timezone
+import csv as csv_std
 import hashlib
-import pathlib
-from runpy import run_module
-import sqlite_utils
-from sqlite_utils.db import (
-    AlterError,
-    BadMultiValues,
-    DescIndex,
-    NoTable,
-    quote_identifier,
-)
-from sqlite_utils.plugins import pm, get_plugins
-from sqlite_utils.utils import maximize_csv_field_size_limit
-from sqlite_utils import recipes
-import textwrap
 import inspect
 import io
 import itertools
 import json
 import os
-import pdb
+import pathlib
+import pdb  # noqa: T100
+import string
 import sys
-import csv as csv_std
+import textwrap
+from datetime import datetime, timezone
+from runpy import run_module
+from typing import Any
+
+import click
 import tabulate
+from click_default_group import DefaultGroup
+
+import sqlite_utils
+from sqlite_utils import recipes
+from sqlite_utils.cli_migrations import create_migration, migrate, record_options
+from sqlite_utils.db import (
+    DEFAULT,
+    AlterError,
+    BadMultiValues,
+    DescIndex,
+    InvalidColumns,
+    NoTable,
+    NoView,
+    PrimaryKeyRequired,
+    quote_identifier,
+)
+from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
+from sqlite_utils.recording import Call, render_value
+from sqlite_utils.recording import migration_name as _migration_name
+from sqlite_utils.utils import maximize_csv_field_size_limit
+
 from .utils import (
+    Format,
     OperationalError,
+    TypeTracker,
     _compile_code,
+    _register_db_for_cleanup,
     chunks,
+    decode_base64_values,
+    dedupe_keys,
     file_progress,
     find_spatialite,
-    flatten as _flatten,
-    sqlite3,
-    decode_base64_values,
     progressbar,
     rows_from_file,
-    Format,
-    TypeTracker,
+    sqlite3,
+)
+from .utils import (
+    flatten as _flatten,
 )
 
-
-CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
-
-
-def _register_db_for_cleanup(db):
-    """Register a database to be closed when the Click context is cleaned up."""
-    ctx = click.get_current_context(silent=True)
-    if ctx is None:
-        return
-    if "_databases_to_close" not in ctx.meta:
-        ctx.meta["_databases_to_close"] = []
-        ctx.call_on_close(lambda: _close_databases(ctx))
-    ctx.meta["_databases_to_close"].append(db)
+CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
 
-def _close_databases(ctx):
-    """Close all databases registered for cleanup."""
-    for db in ctx.meta.get("_databases_to_close", []):
-        try:
-            db.close()
-        except Exception:
-            pass
-
-
-VALID_COLUMN_TYPES = ("INTEGER", "TEXT", "FLOAT", "REAL", "BLOB")
+VALID_COLUMN_TYPES = ("INTEGER", "TEXT", "FLOAT", "REAL", "BLOB", "ANY")
 
 UNICODE_ERROR = """
 {}
@@ -108,7 +102,11 @@ def output_options(fn):
             ),
             click.option("--csv", is_flag=True, help="Output CSV"),
             click.option("--tsv", is_flag=True, help="Output TSV"),
-            click.option("--no-headers", is_flag=True, help="Omit CSV headers"),
+            click.option(
+                "--no-headers",
+                is_flag=True,
+                help="Omit headers from CSV/TSV and table/--fmt output",
+            ),
             click.option(
                 "-t", "--table", is_flag=True, help="Output as a formatted table"
             ),
@@ -121,6 +119,13 @@ def output_options(fn):
             click.option(
                 "--json-cols",
                 help="Detect JSON cols and output them as JSON, not escaped strings",
+                is_flag=True,
+                default=False,
+            ),
+            click.option(
+                "--ascii",
+                "ascii_",
+                help="Escape non-ASCII characters in JSON output as \\uXXXX",
                 is_flag=True,
                 default=False,
             ),
@@ -138,6 +143,26 @@ def load_extension_option(fn):
     )(fn)
 
 
+def functions_option(fn):
+    return click.option(
+        "--functions",
+        help=(
+            "Python code or a file path defining custom SQL functions; "
+            "can be used multiple times"
+        ),
+        multiple=True,
+    )(fn)
+
+
+def _ensure_path_exists(path):
+    "The exists=True check for a PATH argument, for commands that support --record"
+    ctx = click.get_current_context()
+    param = next(p for p in ctx.command.params if p.name == "path")
+    click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False).convert(
+        path, param, ctx
+    )
+
+
 @click.group(
     cls=DefaultGroup,
     default="query",
@@ -147,7 +172,6 @@ def load_extension_option(fn):
 @click.version_option()
 def cli():
     "Commands for interacting with a SQLite database"
-    pass
 
 
 @cli.command()
@@ -192,6 +216,7 @@ def tables(
     table,
     fmt,
     json_cols,
+    ascii_,
     columns,
     schema,
     load_extension,
@@ -223,7 +248,7 @@ def tables(
         else:
             items = db.table_names(fts4=fts4, fts5=fts5)
         for name in items:
-            row = [name]
+            row: list[Any] = [name]
             if counts:
                 row.append(method(name).count)
             if columns:
@@ -237,7 +262,13 @@ def tables(
             yield row
 
     if table or fmt:
-        print(tabulate.tabulate(_iter(), headers=headers, tablefmt=fmt or "simple"))
+        print(
+            tabulate.tabulate(
+                _iter(),
+                headers=() if no_headers else headers,
+                tablefmt=fmt or "simple",
+            )
+        )
     elif csv or tsv:
         writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
         if not no_headers:
@@ -245,7 +276,7 @@ def tables(
         for row in _iter():
             writer.writerow(row)
     else:
-        for line in output_rows(_iter(), headers, nl, arrays, json_cols):
+        for line in output_rows(_iter(), headers, nl, arrays, json_cols, ascii_):
             click.echo(line)
 
 
@@ -283,6 +314,7 @@ def views(
     table,
     fmt,
     json_cols,
+    ascii_,
     columns,
     schema,
     load_extension,
@@ -308,6 +340,7 @@ def views(
         table=table,
         fmt=fmt,
         json_cols=json_cols,
+        ascii_=ascii_,
         columns=columns,
         schema=schema,
         load_extension=load_extension,
@@ -441,7 +474,7 @@ def dump(path, load_extension):
 @cli.command(name="add-column")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -449,7 +482,17 @@ def dump(path, load_extension):
 @click.argument(
     "col_type",
     type=click.Choice(
-        ["integer", "int", "float", "real", "text", "str", "blob", "bytes"],
+        [
+            "integer",
+            "int",
+            "float",
+            "real",
+            "text",
+            "str",
+            "blob",
+            "bytes",
+            "any",
+        ],
         case_sensitive=False,
     ),
     required=False,
@@ -475,6 +518,7 @@ def dump(path, load_extension):
     help="If column already exists, do nothing",
 )
 @load_extension_option
+@record_options
 def add_column(
     path,
     table,
@@ -485,6 +529,7 @@ def add_column(
     not_null_default,
     ignore,
     load_extension,
+    recorder,
 ):
     """Add a column to the specified table
 
@@ -493,13 +538,39 @@ def add_column(
     \b
         sqlite-utils add-column chickens.db chickens weight float
     """
+    call = Call(
+        "db.table",
+        (table,),
+        "add_column",
+        (col_name, col_type) if col_type else (col_name,),
+        {"fk": fk, "fk_col": fk_col, "not_null_default": not_null_default},
+    )
+    if recorder:
+        statement = call.render()
+        if ignore:
+            # The CLI implements --ignore by catching OperationalError,
+            # which has no API equivalent - record a guard instead. SQLite
+            # column names are case-insensitive, so the guard is too.
+            statement = (
+                "if {} not in {{c.lower() for c in db.table({}).columns_dict}}:" "\n{}"
+            ).format(
+                render_value(col_name.lower()),
+                render_value(table),
+                textwrap.indent(call.render(width=80), "    "),
+            )
+        recorder.record_call(
+            path,
+            call,
+            default_name=_migration_name("add_column", table, col_name),
+            statement=statement,
+        )
+        return
+    _ensure_path_exists(path)
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db.table(table).add_column(
-            col_name, col_type, fk=fk, fk_col=fk_col, not_null_default=not_null_default
-        )
+        call.run(db)
     except OperationalError as ex:
         if not ignore:
             raise click.ClickException(str(ex))
@@ -602,7 +673,7 @@ def index_foreign_keys(path, load_extension):
 @cli.command(name="create-index")
 @click.argument(
     "path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    type=click.Path(file_okay=True, dir_okay=False, allow_dash=False),
     required=True,
 )
 @click.argument("table")
@@ -622,8 +693,9 @@ def index_foreign_keys(path, load_extension):
     is_flag=True,
 )
 @load_extension_option
+@record_options
 def create_index(
-    path, table, column, name, unique, if_not_exists, analyze, load_extension
+    path, table, column, name, unique, if_not_exists, analyze, load_extension, recorder
 ):
     """
     Add an index to the specified table for the specified columns
@@ -638,22 +710,66 @@ def create_index(
     \b
         sqlite-utils create-index chickens.db chickens -- -name
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     # Treat -prefix as descending for columns
     columns = []
     for col in column:
         if col.startswith("-"):
             col = DescIndex(col[1:])
         columns.append(col)
-    db.table(table).create_index(
-        columns,
-        index_name=name,
-        unique=unique,
-        if_not_exists=if_not_exists,
-        analyze=analyze,
+    call = Call(
+        "db.table",
+        (table,),
+        "create_index",
+        (columns,),
+        {
+            "index_name": name,
+            "unique": unique,
+            "if_not_exists": if_not_exists,
+            "analyze": analyze,
+        },
     )
+    if recorder:
+        recorder.record_call(
+            path,
+            call,
+            default_name=_migration_name(
+                "create_index", table, *(str(c) for c in columns)
+            ),
+        )
+        return
+    _ensure_path_exists(path)
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
+    call.run(db)
+
+
+@cli.command(name="drop-index")
+@click.argument(
+    "path",
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, allow_dash=False),
+    required=True,
+)
+@click.argument("table")
+@click.argument("index")
+@click.option("--ignore", help="Ignore if index does not exist", is_flag=True)
+@load_extension_option
+def drop_index(path, table, index, ignore, load_extension):
+    """
+    Drop an index by index name from the specified table
+
+    Example:
+
+    \b
+        sqlite-utils drop-index chickens.db chickens idx_chickens_name
+    """
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
+    try:
+        db.table(table).drop_index(index, ignore=ignore)
+    except OperationalError as ex:
+        raise click.ClickException(str(ex))
 
 
 @cli.command(name="enable-fts")
@@ -682,7 +798,7 @@ def create_index(
 def enable_fts(
     path, table, column, fts4, fts5, tokenize, create_triggers, replace, load_extension
 ):
-    """Enable full-text search for specific table and columns"
+    """Enable full-text search for specific table and columns
 
     Example:
 
@@ -700,14 +816,14 @@ def enable_fts(
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db[table].enable_fts(
+        db.table(table).enable_fts(
             column,
             fts_version=fts_version,
             tokenize=tokenize,
             create_triggers=create_triggers,
             replace=replace,
         )
-    except OperationalError as ex:
+    except (NoTable, OperationalError) as ex:
         raise click.ClickException(str(ex))
 
 
@@ -827,7 +943,7 @@ def enable_counts(path, tables, load_extension):
         # Check all tables exist
         bad_tables = [table for table in tables if not db[table].exists()]
         if bad_tables:
-            raise click.ClickException("Invalid tables: {}".format(bad_tables))
+            raise click.ClickException(f"Invalid tables: {bad_tables}")
         for table in tables:
             db.table(table).enable_counts()
 
@@ -908,12 +1024,18 @@ def insert_upsert_options(*, require_pk=False):
                     required=True,
                 ),
                 click.argument("table"),
-                click.argument("file", type=click.File("rb", lazy=True), required=True),
+                click.argument(
+                    "file", type=click.File("rb", lazy=True), required=False
+                ),
                 click.option(
                     "--pk",
                     help="Columns to use as the primary key, e.g. id",
                     multiple=True,
                     required=require_pk,
+                ),
+                click.option(
+                    "--code",
+                    help="Python code defining a rows() function or iterable of rows to insert",
                 ),
             )
             + _import_options
@@ -939,10 +1061,14 @@ def insert_upsert_options(*, require_pk=False):
                     help="Default value that should be set for a column",
                 ),
                 click.option(
-                    "-d",
-                    "--detect-types",
-                    is_flag=True,
-                    help="Detect types for columns in CSV/TSV data (default)",
+                    "--type",
+                    "types",
+                    type=(
+                        str,
+                        click.Choice(list(VALID_COLUMN_TYPES), case_sensitive=False),
+                    ),
+                    multiple=True,
+                    help="Column types to use when creating the table",
                 ),
                 click.option(
                     "--no-detect-types",
@@ -998,7 +1124,7 @@ def insert_upsert_implementation(
     truncate=False,
     not_null=None,
     default=None,
-    detect_types=None,
+    types=None,
     no_detect_types=False,
     analyze=False,
     load_extension=None,
@@ -1006,11 +1132,121 @@ def insert_upsert_implementation(
     bulk_sql=None,
     functions=None,
     strict=False,
+    code=None,
 ):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     _maybe_register_functions(db, functions)
+    column_type_overrides = {column: ctype.upper() for column, ctype in (types or [])}
+
+    def _insert_docs(docs, tracker=None):
+        extra_kwargs: dict[str, Any] = {
+            "ignore": ignore,
+            "replace": replace,
+            "truncate": truncate,
+            "analyze": analyze,
+            "strict": strict,
+        }
+        if not_null:
+            extra_kwargs["not_null"] = set(not_null)
+        if default:
+            extra_kwargs["defaults"] = dict(default)
+        if column_type_overrides:
+            extra_kwargs["columns"] = column_type_overrides
+        if upsert:
+            extra_kwargs["upsert"] = upsert
+
+        # docs should all be dictionaries
+        docs = (verify_is_dict(doc) for doc in docs)
+
+        # Apply {"$base64": true, ...} decoding, if needed
+        docs = (decode_base64_values(doc) for doc in docs)
+
+        # For bulk_sql= we use cursor.executemany() instead
+        if bulk_sql:
+            if batch_size:
+                doc_chunks = chunks(docs, batch_size)
+            else:
+                doc_chunks = [docs]
+            for doc_chunk in doc_chunks:
+                with db.atomic():
+                    db.conn.cursor().executemany(bulk_sql, doc_chunk)
+            return
+
+        # table_names() rather than db.table(), which raises NoTable for
+        # views before the error handling below can deal with them
+        table_existed_before_insert = table in db.table_names()
+        try:
+            db.table(table).insert_all(
+                docs, pk=pk, batch_size=batch_size, alter=alter, **extra_kwargs
+            )
+        except (NoTable, InvalidColumns, PrimaryKeyRequired) as e:
+            raise click.ClickException(str(e))
+        except Exception as e:
+            if (
+                isinstance(e, OperationalError)
+                and e.args
+                and (
+                    "has no column named" in e.args[0] or "no such column" in e.args[0]
+                )
+            ):
+                raise click.ClickException(
+                    f"{e.args[0]}\n\nTry using --alter to add additional columns"
+                )
+            # If we can find sql= and parameters= arguments, show those
+            variables = _find_variables(e.__traceback__, ["sql", "parameters"])
+            if "sql" in variables and "parameters" in variables:
+                raise click.ClickException(
+                    "{}\n\nsql = {}\nparameters = {}".format(
+                        str(e), variables["sql"], variables["parameters"]
+                    )
+                )
+            else:
+                raise
+        # Apply detected types only to a table this command created -
+        # transforming a pre-existing table would rewrite its column types
+        # and corrupt values such as TEXT zip codes with leading zeros
+        if (
+            tracker is not None
+            and not table_existed_before_insert
+            and db.table(table).exists()
+        ):
+            detected_types = tracker.types
+            detected_types.update(column_type_overrides)
+            db.table(table).transform(types=detected_types)
+
+    if code is not None:
+        if file is not None:
+            raise click.ClickException("--code cannot be used with a FILE argument")
+        if any(
+            [
+                flatten,
+                nl,
+                csv,
+                tsv,
+                empty_null,
+                lines,
+                text,
+                convert,
+                sniff,
+                no_headers,
+                delimiter,
+                quotechar,
+                encoding,
+            ]
+        ):
+            raise click.ClickException(
+                "--code cannot be used with input format options"
+            )
+        _insert_docs(_rows_from_code(code))
+        return
+
+    if file is None:
+        raise click.ClickException(
+            "Provide either a FILE argument or --code to specify rows to insert"
+        )
+
     if (delimiter or quotechar or sniff or no_headers) and not tsv:
         csv = True
     if (nl + csv + tsv) >= 2:
@@ -1028,11 +1264,14 @@ def insert_upsert_implementation(
     # The --sniff option needs us to buffer the file to peek ahead
     sniff_buffer = None
     decoded_buffer = None
+    newline = "" if (csv or tsv) else None
     if sniff:
         sniff_buffer = io.BufferedReader(file, buffer_size=4096)
-        decoded_buffer = io.TextIOWrapper(sniff_buffer, encoding=encoding)
+        decoded_buffer = io.TextIOWrapper(
+            sniff_buffer, encoding=encoding, newline=newline
+        )
     else:
-        decoded_buffer = io.TextIOWrapper(file, encoding=encoding)
+        decoded_buffer = io.TextIOWrapper(file, encoding=encoding, newline=newline)
 
     tracker = None
     with file_progress(decoded_buffer, silent=silent) as decoded:
@@ -1051,10 +1290,10 @@ def insert_upsert_implementation(
                 csv_reader_args["delimiter"] = delimiter
             if quotechar:
                 csv_reader_args["quotechar"] = quotechar
-            reader = csv_std.reader(decoded, **csv_reader_args)  # type: ignore
+            reader = csv_std.reader(decoded, **csv_reader_args)
             first_row = next(reader)
             if no_headers:
-                headers = ["untitled_{}".format(i + 1) for i in range(len(first_row))]
+                headers = [f"untitled_{i + 1}" for i in range(len(first_row))]
                 reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
@@ -1065,7 +1304,7 @@ def insert_upsert_implementation(
                 )
             else:
                 docs = (dict(zip(headers, row)) for row in reader)
-            # detect_types is now the default, unless --no-detect-types is passed
+            # Type detection is the default, unless --no-detect-types is passed
             if not no_detect_types:
                 tracker = TypeTracker()
                 docs = tracker.wrap(docs)
@@ -1081,16 +1320,18 @@ def insert_upsert_implementation(
                     docs = json.load(decoded)
                     if isinstance(docs, dict):
                         docs = [docs]
+                    elif not isinstance(docs, list):
+                        raise click.ClickException(
+                            "JSON input must be an object or an array"
+                        )
             except json.decoder.JSONDecodeError as ex:
                 raise click.ClickException(
-                    "Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {}".format(
-                        ex
-                    )
+                    f"Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {ex}"
                 )
             if flatten:
                 docs = (_flatten(doc) for doc in docs)
 
-        if stop_after:
+        if stop_after is not None:
             docs = itertools.islice(docs, stop_after)
 
         if convert:
@@ -1104,80 +1345,26 @@ def insert_upsert_implementation(
                 docs = (fn(doc["line"]) for doc in docs)
             elif text:
                 # Special case: this is allowed to be an iterable
-                text_value = list(docs)[0]["text"]
-                fn_return = fn(text_value)
-                if isinstance(fn_return, dict):
-                    docs = [fn_return]
+                try:
+                    text_value = next(iter(docs))["text"]
+                except StopIteration:
+                    # Empty stream (e.g. --stop-after 0): nothing to convert.
+                    docs = iter(())
                 else:
-                    try:
-                        docs = iter(fn_return)
-                    except TypeError:
-                        raise click.ClickException(
-                            "--convert must return dict or iterator"
-                        )
+                    fn_return = fn(text_value)
+                    if isinstance(fn_return, dict):
+                        docs = [fn_return]
+                    else:
+                        try:
+                            docs = iter(fn_return)
+                        except TypeError:
+                            raise click.ClickException(
+                                "--convert must return dict or iterator"
+                            )
             else:
                 docs = (fn(doc) or doc for doc in docs)
 
-        extra_kwargs = {
-            "ignore": ignore,
-            "replace": replace,
-            "truncate": truncate,
-            "analyze": analyze,
-            "strict": strict,
-        }
-        if not_null:
-            extra_kwargs["not_null"] = set(not_null)
-        if default:
-            extra_kwargs["defaults"] = dict(default)
-        if upsert:
-            extra_kwargs["upsert"] = upsert
-
-        # docs should all be dictionaries
-        docs = (verify_is_dict(doc) for doc in docs)
-
-        # Apply {"$base64": true, ...} decoding, if needed
-        docs = (decode_base64_values(doc) for doc in docs)
-
-        # For bulk_sql= we use cursor.executemany() instead
-        if bulk_sql:
-            if batch_size:
-                doc_chunks = chunks(docs, batch_size)
-            else:
-                doc_chunks = [docs]
-            for doc_chunk in doc_chunks:
-                with db.conn:
-                    db.conn.cursor().executemany(bulk_sql, doc_chunk)
-            return
-
-        try:
-            db.table(table).insert_all(
-                docs, pk=pk, batch_size=batch_size, alter=alter, **extra_kwargs
-            )
-        except Exception as e:
-            if (
-                isinstance(e, OperationalError)
-                and e.args
-                and (
-                    "has no column named" in e.args[0] or "no such column" in e.args[0]
-                )
-            ):
-                raise click.ClickException(
-                    "{}\n\nTry using --alter to add additional columns".format(
-                        e.args[0]
-                    )
-                )
-            # If we can find sql= and parameters= arguments, show those
-            variables = _find_variables(e.__traceback__, ["sql", "parameters"])
-            if "sql" in variables and "parameters" in variables:
-                raise click.ClickException(
-                    "{}\n\nsql = {}\nparameters = {}".format(
-                        str(e), variables["sql"], variables["parameters"]
-                    )
-                )
-            else:
-                raise
-        if tracker is not None:
-            db.table(table).transform(types=tracker.types)
+        _insert_docs(docs, tracker=tracker)
 
         # Clean up open file-like objects
         if sniff_buffer:
@@ -1220,6 +1407,7 @@ def insert(
     table,
     file,
     pk,
+    code,
     flatten,
     nl,
     csv,
@@ -1237,7 +1425,6 @@ def insert(
     batch_size,
     stop_after,
     alter,
-    detect_types,
     no_detect_types,
     analyze,
     load_extension,
@@ -1247,6 +1434,7 @@ def insert(
     truncate,
     not_null,
     default,
+    types,
     strict,
 ):
     """
@@ -1264,6 +1452,9 @@ def insert(
     - Use --csv or --tsv for comma-separated or tab-separated input
     - Use --lines to write each incoming line to a column called "line"
     - Use --text to write the entire input to a column called "text"
+
+    Use --type column-name type to override the type automatically chosen
+    when the table is created.
 
     You can also use --convert to pass a fragment of Python code that will
     be used to convert each input.
@@ -1292,6 +1483,17 @@ def insert(
     \b
         echo 'A bunch of words' | sqlite-utils insert words.db words - \\
           --text --convert '({"word": w} for w in text.split())'
+
+    Instead of a FILE you can use --code to provide a block of Python code
+    that defines the rows to insert, as either a rows() function that yields
+    dictionaries or a "rows" iterable. --code can also be a path to a .py file:
+
+    \b
+        sqlite-utils insert data.db creatures --code '
+        def rows():
+            yield {"id": 1, "name": "Cleo"}
+            yield {"id": 2, "name": "Suna"}
+        ' --pk id
     """
     try:
         insert_upsert_implementation(
@@ -1320,26 +1522,28 @@ def insert(
             ignore=ignore,
             replace=replace,
             truncate=truncate,
-            detect_types=detect_types,
             no_detect_types=no_detect_types,
             analyze=analyze,
             load_extension=load_extension,
             silent=silent,
             not_null=not_null,
             default=default,
+            types=types,
             strict=strict,
+            code=code,
         )
     except UnicodeDecodeError as ex:
         raise click.ClickException(UNICODE_ERROR.format(ex))
 
 
 @cli.command()
-@insert_upsert_options(require_pk=True)
+@insert_upsert_options()
 def upsert(
     path,
     table,
     file,
     pk,
+    code,
     flatten,
     nl,
     csv,
@@ -1359,7 +1563,7 @@ def upsert(
     alter,
     not_null,
     default,
-    detect_types,
+    types,
     no_detect_types,
     analyze,
     load_extension,
@@ -1370,6 +1574,11 @@ def upsert(
     Upsert records based on their primary key. Works like 'insert' but if
     an incoming record has a primary key that matches an existing record
     the existing record will be updated.
+
+    If the table already exists and has a primary key, --pk can be omitted.
+
+    Use --type column-name type to override the type automatically chosen
+    when the table is created.
 
     Example:
 
@@ -1405,12 +1614,13 @@ def upsert(
             upsert=True,
             not_null=not_null,
             default=default,
-            detect_types=detect_types,
+            types=types,
             no_detect_types=no_detect_types,
             analyze=analyze,
             load_extension=load_extension,
             silent=silent,
             strict=strict,
+            code=code,
         )
     except UnicodeDecodeError as ex:
         raise click.ClickException(UNICODE_ERROR.format(ex))
@@ -1425,11 +1635,7 @@ def upsert(
 @click.argument("sql")
 @click.argument("file", type=click.File("rb"), required=True)
 @click.option("--batch-size", type=int, default=100, help="Commit every X records")
-@click.option(
-    "--functions",
-    help="Python code or file path defining custom SQL functions",
-    multiple=True,
-)
+@functions_option
 @import_options
 @load_extension_option
 def bulk(
@@ -1493,7 +1699,6 @@ def bulk(
             upsert=False,
             not_null=set(),
             default={},
-            detect_types=False,
             no_detect_types=True,
             load_extension=load_extension,
             silent=False,
@@ -1588,6 +1793,7 @@ def create_database(path, enable_wal, init_spatialite, load_extension):
     is_flag=True,
     help="Apply STRICT mode to created table",
 )
+@record_options
 def create_table(
     path,
     table,
@@ -1601,6 +1807,7 @@ def create_table(
     transform,
     load_extension,
     strict,
+    recorder,
 ):
     """
     Add a table with the specified columns. Columns should be specified using
@@ -1610,14 +1817,11 @@ def create_table(
         sqlite-utils create-table my.db people \\
             id integer \\
             name text \\
-            height float \\
+            height real \\
             photo blob --pk id
 
-    Valid column types are text, integer, float and blob.
+    Valid column types are text, integer, real, float, blob and any.
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
     if len(columns) % 2 == 1:
         raise click.ClickException(
             "columns must be an even number of 'name' 'type' pairs"
@@ -1629,28 +1833,36 @@ def create_table(
         ctype = columns.pop(0)
         if ctype.upper() not in VALID_COLUMN_TYPES:
             raise click.ClickException(
-                "column types must be one of {}".format(VALID_COLUMN_TYPES)
+                f"column types must be one of {VALID_COLUMN_TYPES}"
             )
         coltypes[name] = ctype.upper()
+    kwargs: dict[str, Any] = {}
+    if pks:
+        kwargs["pk"] = pks[0] if len(pks) == 1 else pks
+    if not_null:
+        kwargs["not_null"] = list(not_null)
+    if default:
+        kwargs["defaults"] = dict(default)
+    if fk:
+        kwargs["foreign_keys"] = list(fk)
+    kwargs.update(ignore=ignore, replace=replace, transform=transform)
+    if strict:
+        kwargs["strict"] = True
+    call = Call("db.table", (table,), "create", (coltypes,), kwargs)
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("create_table", table)
+        )
+        return
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     # Does table already exist?
-    if table in db.table_names():
-        if not ignore and not replace and not transform:
-            raise click.ClickException(
-                'Table "{}" already exists. Use --replace to delete and replace it.'.format(
-                    table
-                )
-            )
-    db.table(table).create(
-        coltypes,
-        pk=pks[0] if len(pks) == 1 else pks,
-        not_null=not_null,
-        defaults=dict(default),
-        foreign_keys=fk,
-        ignore=ignore,
-        replace=replace,
-        transform=transform,
-        strict=strict,
-    )
+    if table in db.table_names() and not ignore and not replace and not transform:
+        raise click.ClickException(
+            f'Table "{table}" already exists. Use --replace to delete and replace it.'
+        )
+    call.run(db)
 
 
 @cli.command(name="duplicate")
@@ -1674,7 +1886,7 @@ def duplicate(path, table, new_table, ignore, load_extension):
         db.table(table).duplicate(new_table)
     except NoTable:
         if not ignore:
-            raise click.ClickException('Table "{}" does not exist'.format(table))
+            raise click.ClickException(f'Table "{table}" does not exist')
 
 
 @cli.command(name="rename-table")
@@ -1698,9 +1910,7 @@ def rename_table(path, table, new_name, ignore, load_extension):
         db.rename_table(table, new_name)
     except sqlite3.OperationalError as ex:
         if not ignore:
-            raise click.ClickException(
-                'Table "{}" could not be renamed. {}'.format(table, str(ex))
-            )
+            raise click.ClickException(f'Table "{table}" could not be renamed. {ex!s}')
 
 
 @cli.command(name="drop-table")
@@ -1712,7 +1922,8 @@ def rename_table(path, table, new_name, ignore, load_extension):
 @click.argument("table")
 @click.option("--ignore", is_flag=True, help="If table does not exist, do nothing")
 @load_extension_option
-def drop_table(path, table, ignore, load_extension):
+@record_options
+def drop_table(path, table, ignore, load_extension, recorder):
     """Drop the specified table
 
     Example:
@@ -1720,13 +1931,25 @@ def drop_table(path, table, ignore, load_extension):
     \b
         sqlite-utils drop-table chickens.db chickens
     """
+    call = Call("db.table", (table,), "drop", (), {"ignore": ignore})
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("drop_table", table)
+        )
+        return
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db[table].drop(ignore=ignore)
+        call.run(db)
+    except NoTable:
+        # A view exists with this name
+        if not ignore:
+            raise click.ClickException(
+                f'"{table}" is a view, not a table - use drop-view to drop it'
+            )
     except OperationalError:
-        raise click.ClickException('Table "{}" does not exist'.format(table))
+        raise click.ClickException(f'Table "{table}" does not exist')
 
 
 @cli.command(name="create-view")
@@ -1760,19 +1983,11 @@ def create_view(path, view, select, ignore, replace, load_extension):
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    # Does view already exist?
-    if view in db.view_names():
-        if ignore:
-            return
-        elif replace:
-            db.view(view).drop()
-        else:
-            raise click.ClickException(
-                'View "{}" already exists. Use --replace to delete and replace it.'.format(
-                    view
-                )
-            )
-    db.create_view(view, select)
+    if not (ignore or replace) and view in db.view_names():
+        raise click.ClickException(
+            f'View "{view}" already exists. Use --replace to delete and replace it.'
+        )
+    db.create_view(view, select, ignore=ignore, replace=replace and not ignore)
 
 
 @cli.command(name="drop-view")
@@ -1796,9 +2011,15 @@ def drop_view(path, view, ignore, load_extension):
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     try:
-        db[view].drop(ignore=ignore)
-    except OperationalError:
-        raise click.ClickException('View "{}" does not exist'.format(view))
+        db.view(view).drop(ignore=ignore)
+    except NoView:
+        if ignore:
+            return
+        if view in db.table_names():
+            raise click.ClickException(
+                f'"{view}" is a table, not a view - use drop-table to drop it'
+            )
+        raise click.ClickException(f'View "{view}" does not exist')
 
 
 @cli.command()
@@ -1824,11 +2045,7 @@ def drop_view(path, view, ignore, load_extension):
     type=(str, str),
     help="Named :parameters for SQL query",
 )
-@click.option(
-    "--functions",
-    help="Python code or file path defining custom SQL functions",
-    multiple=True,
-)
+@functions_option
 @load_extension_option
 def query(
     path,
@@ -1842,6 +2059,7 @@ def query(
     table,
     fmt,
     json_cols,
+    ascii_,
     raw,
     raw_lines,
     param,
@@ -1856,7 +2074,15 @@ def query(
         sqlite-utils data.db \\
             "select * from chickens where age > :age" \\
             -p age 1
+
+    Pass "-" as the SQL to read the query from standard input:
+
+    \b
+        echo "select * from chickens" | sqlite-utils data.db -
     """
+    if sql == "-":
+        # Read SQL from standard input
+        sql = sys.stdin.read()
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     for alias, attach_path in attach:
@@ -1880,6 +2106,7 @@ def query(
         nl,
         arrays,
         json_cols,
+        ascii_,
     )
 
 
@@ -1891,11 +2118,7 @@ def query(
     nargs=-1,
 )
 @click.argument("sql")
-@click.option(
-    "--functions",
-    help="Python code or file path defining custom SQL functions",
-    multiple=True,
-)
+@functions_option
 @click.option(
     "--attach",
     type=(str, click.Path(file_okay=True, dir_okay=False, allow_dash=False)),
@@ -1954,6 +2177,7 @@ def memory(
     table,
     fmt,
     json_cols,
+    ascii_,
     raw,
     raw_lines,
     param,
@@ -2000,29 +2224,27 @@ def memory(
     if (dump or save or schema or analyze) and not paths:
         paths = [sql]
         sql = None
-    stem_counts = {}
-    for i, path in enumerate(paths):
+    inputs = []
+    for path in paths:
         # Path may have a :format suffix
-        fp = None
-        should_close_fp = False
         if ":" in path and path.rsplit(":", 1)[-1].upper() in Format.__members__:
             path, suffix = path.rsplit(":", 1)
             format = Format[suffix.upper()]
         else:
             format = None
-        if path in ("-", "stdin"):
-            fp = sys.stdin.buffer
-            file_table = "stdin"
-        else:
-            file_path = pathlib.Path(path)
-            stem = file_path.stem
-            if stem_counts.get(stem):
-                file_table = "{}_{}".format(stem, stem_counts[stem])
-            else:
-                file_table = stem
-            stem_counts[stem] = stem_counts.get(stem, 1) + 1
-            fp = file_path.open("rb")
-            should_close_fp = True
+        inputs.append((path, format))
+
+    # Reserve literal input stems before allocating suffixes for duplicates.
+    stems = (
+        "stdin" if path in ("-", "stdin") else pathlib.Path(path).stem
+        for path, _ in inputs
+    )
+    # SQLite folds ASCII letters only when comparing identifiers.
+    ascii_lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    table_names = dedupe_keys(stems, normalize=lambda stem: stem.translate(ascii_lower))
+    for i, ((path, format), file_table) in enumerate(zip(inputs, table_names)):
+        should_close_fp = path not in ("-", "stdin")
+        fp = pathlib.Path(path).open("rb") if should_close_fp else sys.stdin.buffer
         try:
             rows, format_used = rows_from_file(fp, format=format, encoding=encoding)
             tracker = None
@@ -2033,17 +2255,17 @@ def memory(
                 rows = (_flatten(row) for row in rows)
 
             db.table(file_table).insert_all(rows, alter=True)
-            if tracker is not None:
+            if tracker is not None and db.table(file_table).exists():
                 db.table(file_table).transform(types=tracker.types)
             # Add convenient t / t1 / t2 views
-            view_names = ["t{}".format(i + 1)]
+            view_names = [f"t{i + 1}"]
             if i == 0:
                 view_names.append("t")
             for view_name in view_names:
                 if not db[view_name].exists():
                     db.create_view(
                         view_name,
-                        "select * from {}".format(quote_identifier(file_table)),
+                        f"select * from {quote_identifier(file_table)}",
                     )
         finally:
             if should_close_fp and fp:
@@ -2093,6 +2315,7 @@ def memory(
         nl,
         arrays,
         json_cols,
+        ascii_,
     )
 
 
@@ -2110,6 +2333,7 @@ def _execute_query(
     nl,
     arrays,
     json_cols,
+    ascii_,
 ):
     with db.conn:
         try:
@@ -2122,8 +2346,9 @@ def _execute_query(
             cursor = [[cursor.rowcount]]
         else:
             headers = [c[0] for c in cursor.description]
+        cursor_or_rows: Any = cursor
         if raw:
-            row = cursor.fetchone()  # type: ignore[union-attr]
+            row = cursor_or_rows.fetchone()
             data = row[0] if row else None
             if isinstance(data, bytes):
                 sys.stdout.buffer.write(data)
@@ -2139,7 +2364,9 @@ def _execute_query(
         elif fmt or table:
             print(
                 tabulate.tabulate(
-                    list(cursor), headers=headers, tablefmt=fmt or "simple"
+                    list(cursor),
+                    headers=() if no_headers else headers,
+                    tablefmt=fmt or "simple",
                 )
             )
         elif csv or tsv:
@@ -2149,7 +2376,7 @@ def _execute_query(
             for row in cursor:
                 writer.writerow(row)
         else:
-            for line in output_rows(cursor, headers, nl, arrays, json_cols):
+            for line in output_rows(cursor, headers, nl, arrays, json_cols, ascii_):
                 click.echo(line)
 
 
@@ -2193,6 +2420,7 @@ def search(
     table,
     fmt,
     json_cols,
+    ascii_,
     load_extension,
 ):
     """Execute a full-text search against this table
@@ -2207,19 +2435,17 @@ def search(
     # Check table exists
     table_obj = db.table(dbtable)
     if not table_obj.exists():
-        raise click.ClickException("Table '{}' does not exist".format(dbtable))
+        raise click.ClickException(f"Table '{dbtable}' does not exist")
     if not table_obj.detect_fts():
         raise click.ClickException(
-            "Table '{}' is not configured for full-text search".format(dbtable)
+            f"Table '{dbtable}' is not configured for full-text search"
         )
     if column:
         # Check they all exist
         table_columns = table_obj.columns_dict
         for c in column:
             if c not in table_columns:
-                raise click.ClickException(
-                    "Table '{}' has no column '{}".format(dbtable, c)
-                )
+                raise click.ClickException(f"Table '{dbtable}' has no column '{c}")
     sql = table_obj.search_sql(columns=column, order_by=order, limit=limit)
     if show_sql:
         click.echo(sql)
@@ -2239,13 +2465,14 @@ def search(
             table=table,
             fmt=fmt,
             json_cols=json_cols,
+            ascii_=ascii_,
             param=[("query", q)],
             load_extension=load_extension,
         )
     except click.ClickException as e:
         if "malformed MATCH expression" in str(e) or "unterminated string" in str(e):
             raise click.ClickException(
-                "{}\n\nTry running this again with the --quote option".format(str(e))
+                f"{e!s}\n\nTry running this again with the --quote option"
             )
         else:
             raise
@@ -2299,6 +2526,7 @@ def rows(
     table,
     fmt,
     json_cols,
+    ascii_,
     load_extension,
 ):
     """Output all rows in the specified table
@@ -2311,15 +2539,17 @@ def rows(
     columns = "*"
     if column:
         columns = ", ".join(quote_identifier(c) for c in column)
-    sql = "select {} from {}".format(columns, quote_identifier(dbtable))
+    sql = f"select {columns} from {quote_identifier(dbtable)}"
     if where:
         sql += " where " + where
     if order:
         sql += " order by " + order
-    if limit:
-        sql += " limit {}".format(limit)
+    if limit is not None:
+        sql += f" limit {limit}"
     if offset:
-        sql += " offset {}".format(offset)
+        if limit is None:
+            sql += " limit -1"
+        sql += f" offset {offset}"
     ctx.invoke(
         query,
         path=path,
@@ -2333,6 +2563,7 @@ def rows(
         fmt=fmt,
         param=param,
         json_cols=json_cols,
+        ascii_=ascii_,
         load_extension=load_extension,
     )
 
@@ -2359,6 +2590,7 @@ def triggers(
     table,
     fmt,
     json_cols,
+    ascii_,
     load_extension,
 ):
     """Show triggers configured in this database
@@ -2388,6 +2620,7 @@ def triggers(
         table=table,
         fmt=fmt,
         json_cols=json_cols,
+        ascii_=ascii_,
         load_extension=load_extension,
     )
 
@@ -2416,6 +2649,7 @@ def indexes(
     table,
     fmt,
     json_cols,
+    ascii_,
     load_extension,
 ):
     """Show indexes for the whole database or specific tables
@@ -2457,6 +2691,7 @@ def indexes(
         table=table,
         fmt=fmt,
         json_cols=json_cols,
+        ascii_=ascii_,
         load_extension=load_extension,
     )
 
@@ -2502,12 +2737,10 @@ def schema(
     "--type",
     type=(
         str,
-        click.Choice(
-            ["INTEGER", "TEXT", "FLOAT", "REAL", "BLOB"], case_sensitive=False
-        ),
+        click.Choice(list(VALID_COLUMN_TYPES), case_sensitive=False),
     ),
     multiple=True,
-    help="Change column type to INTEGER, TEXT, FLOAT, REAL or BLOB",
+    help="Change column type to INTEGER, TEXT, FLOAT, REAL, BLOB or ANY",
 )
 @click.option("--drop", type=str, multiple=True, help="Drop this column")
 @click.option(
@@ -2545,8 +2778,14 @@ def schema(
     multiple=True,
     help="Drop foreign key constraint for this column",
 )
+@click.option(
+    "--strict/--no-strict",
+    default=None,
+    help="Enable or disable STRICT mode (default: preserve current mode)",
+)
 @click.option("--sql", is_flag=True, help="Output SQL without executing it")
 @load_extension_option
+@record_options
 def transform(
     path,
     table,
@@ -2562,8 +2801,10 @@ def transform(
     default_none,
     add_foreign_keys,
     drop_foreign_keys,
+    strict,
     sql,
     load_extension,
+    recorder,
 ):
     """Transform a table beyond the capabilities of ALTER TABLE
 
@@ -2574,15 +2815,13 @@ def transform(
             --drop column1 \\
             --rename column2 column_renamed
     """
-    db = sqlite_utils.Database(path)
-    _register_db_for_cleanup(db)
-    _load_extensions(db, load_extension)
+    if recorder and sql:
+        raise click.UsageError("--sql cannot be used with --record")
     types = {}
-    kwargs = {}
     for column, ctype in type:
         if ctype.upper() not in VALID_COLUMN_TYPES:
             raise click.ClickException(
-                "column types must be one of {}".format(VALID_COLUMN_TYPES)
+                f"column types must be one of {VALID_COLUMN_TYPES}"
             )
         types[column] = ctype.upper()
 
@@ -2598,29 +2837,54 @@ def transform(
     for column in default_none:
         default_dict[column] = None
 
-    kwargs["types"] = types
-    kwargs["drop"] = set(drop)
-    kwargs["rename"] = dict(rename)
-    kwargs["column_order"] = column_order or None
-    kwargs["not_null"] = not_null_dict
+    drop_set = set(drop)
+    rename_dict = dict(rename)
+    column_order_list = list(column_order) or None
+    drop_foreign_keys_value = drop_foreign_keys or None
+    add_foreign_keys_value = add_foreign_keys or None
+    pk_value = DEFAULT
     if pk:
         if len(pk) == 1:
-            kwargs["pk"] = pk[0]
+            pk_value = pk[0]
         else:
-            kwargs["pk"] = pk
+            pk_value = pk
     elif pk_none:
-        kwargs["pk"] = None
-    kwargs["defaults"] = default_dict
-    if drop_foreign_keys:
-        kwargs["drop_foreign_keys"] = drop_foreign_keys
-    if add_foreign_keys:
-        kwargs["add_foreign_keys"] = add_foreign_keys
+        pk_value = None
 
+    # Only pass options that were used, so a recorded call stays readable
+    kwargs: dict[str, Any] = {}
+    for key, value in (
+        ("types", types),
+        ("drop", drop_set),
+        ("rename", rename_dict),
+        ("column_order", column_order_list),
+        ("not_null", not_null_dict),
+        ("defaults", default_dict),
+        ("drop_foreign_keys", list(drop_foreign_keys_value or [])),
+        ("add_foreign_keys", list(add_foreign_keys_value or [])),
+    ):
+        if value:
+            kwargs[key] = value
+    if pk_value is not DEFAULT:
+        kwargs["pk"] = pk_value
+    if strict is not None:
+        kwargs["strict"] = strict
+    call = Call("db.table", (table,), "transform", (), kwargs)
+
+    if recorder:
+        recorder.record_call(
+            path, call, default_name=_migration_name("transform", table)
+        )
+        return
+
+    db = sqlite_utils.Database(path)
+    _register_db_for_cleanup(db)
+    _load_extensions(db, load_extension)
     if sql:
         for line in db.table(table).transform_sql(**kwargs):
             click.echo(line)
     else:
-        db.table(table).transform(**kwargs)
+        call.run(db)
 
 
 @cli.command()
@@ -2661,13 +2925,16 @@ def extract(
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    kwargs: dict[str, Any] = dict(
-        columns=columns,
-        table=other_table,
-        fk_column=fk_column,
-        rename=dict(rename),
-    )
-    db.table(table).extract(**kwargs)
+    kwargs: dict[str, Any] = {
+        "columns": columns,
+        "table": other_table,
+        "fk_column": fk_column,
+        "rename": dict(rename),
+    }
+    try:
+        db.table(table).extract(**kwargs)
+    except (NoTable, InvalidColumns) as e:
+        raise click.ClickException(str(e))
 
 
 @cli.command(name="insert-files")
@@ -2698,6 +2965,7 @@ def extract(
 @click.option("--text", is_flag=True, help="Store file content as TEXT, not BLOB")
 @click.option(
     "--encoding",
+    default="utf-8",
     help="Character encoding for input, defaults to utf-8",
 )
 @click.option("-s", "--silent", is_flag=True, help="Don't show a progress bar")
@@ -2758,7 +3026,7 @@ def insert_files(
     with progressbar(paths_and_relative_paths, silent=silent) as bar:
 
         def to_insert():
-            for path, relative_path in bar:
+            for file_path, relative_path in bar:
                 row = {}
                 # content_text is special case as it considers 'encoding'
 
@@ -2770,19 +3038,21 @@ def insert_files(
                         raise UnicodeDecodeErrorForPath(e, resolved)
 
                 lookups = dict(FILE_COLUMNS, content_text=_content_text)
-                if path == "-":
+                if file_path == "-":
                     stdin_data = sys.stdin.buffer.read()
                     # We only support a subset of columns for this case
                     lookups = {
                         "name": lambda p: name or "-",
                         "path": lambda p: name or "-",
-                        "content": lambda p: stdin_data,
-                        "content_text": lambda p: stdin_data.decode(
+                        "content": lambda p, data=stdin_data: data,
+                        "content_text": lambda p, data=stdin_data: data.decode(
                             encoding or "utf-8"
                         ),
-                        "sha256": lambda p: hashlib.sha256(stdin_data).hexdigest(),
-                        "md5": lambda p: hashlib.md5(stdin_data).hexdigest(),
-                        "size": lambda p: len(stdin_data),
+                        "sha256": lambda p, data=stdin_data: hashlib.sha256(
+                            data
+                        ).hexdigest(),
+                        "md5": lambda p, data=stdin_data: hashlib.md5(data).hexdigest(),
+                        "size": lambda p, data=stdin_data: len(data),
                     }
                 for coldef in column:
                     if ":" in coldef:
@@ -2790,7 +3060,7 @@ def insert_files(
                     else:
                         colname, coltype = coldef, coldef
                     try:
-                        value = lookups[coltype](path)
+                        value = lookups[coltype](file_path)
                         row[colname] = value
                     except KeyError:
                         raise click.ClickException(
@@ -2818,7 +3088,7 @@ def insert_files(
         except UnicodeDecodeErrorForPath as e:
             raise click.ClickException(
                 UNICODE_ERROR.format(
-                    "Could not read file '{}' as text\n\n{}".format(e.path, e.exception)
+                    f"Could not read file '{e.path}' as text\n\n{e.exception}"
                 )
             )
 
@@ -2911,8 +3181,7 @@ def _analyze(db, tables, columns, save, common_limit=10, no_most=False, no_least
         )
         details = (
             (
-                textwrap.dedent(
-                    """
+                textwrap.dedent("""
         {table}.{column}: ({i}/{total})
 
           Total rows: {total_rows}
@@ -2920,8 +3189,7 @@ def _analyze(db, tables, columns, save, common_limit=10, no_most=False, no_least
           Blank rows: {num_blank}
 
           Distinct values: {num_distinct}{most_common_rendered}{least_common_rendered}
-        """
-                )
+        """)
                 .strip()
                 .format(
                     i=i + 1,
@@ -2968,8 +3236,7 @@ def uninstall(packages, yes):
 
 
 def _generate_convert_help():
-    help = textwrap.dedent(
-        """
+    help = textwrap.dedent("""
     Convert columns using Python code you supply. For example:
 
     \b
@@ -2979,11 +3246,16 @@ def _generate_convert_help():
 
     "value" is a variable with the column value to be converted.
 
+    CODE can also be a reference to a callable that takes the value, for example:
+
+    \b
+    sqlite-utils convert my.db mytable date r.parsedate
+    sqlite-utils convert my.db mytable data json.loads --import json
+
     Use "-" for CODE to read Python code from standard input.
 
     The following common operations are available as recipe functions:
-    """
-    ).strip()
+    """).strip()
     recipe_names = [
         n
         for n in dir(recipes)
@@ -2993,19 +3265,16 @@ def _generate_convert_help():
     ]
     for name in recipe_names:
         fn = getattr(recipes, name)
-        help += "\n\nr.{}{}\n\n\b{}".format(
-            name, str(inspect.signature(fn)), textwrap.dedent(fn.__doc__.rstrip())
-        )
+        doc = textwrap.dedent(fn.__doc__.rstrip()).replace("\b\n", "")
+        help += f"\n\nr.{name}{inspect.signature(fn)!s}\n\n\b{doc}"
     help += "\n\n"
-    help += textwrap.dedent(
-        """
+    help += textwrap.dedent("""
     You can use these recipes like so:
 
     \b
     sqlite-utils convert my.db mytable mycolumn \\
         'r.jsonsplit(value, delimiter=":")'
-    """
-    ).strip()
+    """).strip()
     return help
 
 
@@ -3072,7 +3341,7 @@ def convert(
         raise click.ClickException("--drop can only be used with --output or --multi")
     if code == "-":
         # Read code from standard input
-        code = sys.stdin.read()
+        code = sys.stdin.read().removeprefix("\ufeff")
     where_args = dict(param) if param else []
     # Compile the code into a function body called fn(value)
     try:
@@ -3081,26 +3350,21 @@ def convert(
         raise click.ClickException(str(e))
     if dry_run:
         # Pull first 20 values for first column and preview them
-        if multi:
-
-            def preview(v):
-                return json.dumps(fn(v), default=repr) if v else v
-
-        else:
-
-            def preview(v):
-                return fn(v) if v else v
+        def preview(v):
+            if multi:
+                return json.dumps(fn(v), default=repr, ensure_ascii=False) if v else v
+            return fn(v) if v else v
 
         db.conn.create_function("preview_transform", 1, preview)
         sql = """
             select
-                [{column}] as value,
-                preview_transform([{column}]) as preview
-            from [{table}]{where} limit 10
+                {column} as value,
+                preview_transform({column}) as preview
+            from {table}{where} limit 10
         """.format(
-            column=columns[0],
-            table=table,
-            where=" where {}".format(where) if where is not None else "",
+            column=quote_identifier(columns[0]),
+            table=quote_identifier(table),
+            where=f" where {where}" if where is not None else "",
         )
         for row in db.conn.execute(sql, where_args).fetchall():
             click.echo(str(row[0]))
@@ -3120,7 +3384,7 @@ def convert(
             def wrapped_fn(value):
                 try:
                     return fn_(value)
-                except Exception as ex:
+                except Exception as ex:  # noqa: BLE001
                     print("\nException raised, dropping into pdb...:", ex)
                     pdb.post_mortem(ex.__traceback__)
                     sys.exit(1)
@@ -3140,9 +3404,7 @@ def convert(
             )
         except BadMultiValues as e:
             raise click.ClickException(
-                "When using --multi code must return a Python dictionary - returned: {}".format(
-                    repr(e.values)
-                )
+                f"When using --multi code must return a Python dictionary - returned: {e.values!r}"
             )
 
 
@@ -3261,10 +3523,13 @@ def create_spatial_index(db_path, table, column_name, load_extension):
 @cli.command(name="plugins")
 def plugins_list():
     "List installed plugins"
-    click.echo(json.dumps(get_plugins(), indent=2))
+    click.echo(json.dumps(get_plugins(), indent=2, ensure_ascii=False))
 
 
+ensure_plugins_loaded()
 pm.hook.register_commands(cli=cli)
+cli.add_command(migrate)
+cli.add_command(create_migration)
 
 
 def _render_common(title, values):
@@ -3272,7 +3537,7 @@ def _render_common(title, values):
         return ""
     lines = [title]
     for value, count in values:
-        lines.append("    {}: {}".format(count, value))
+        lines.append(f"    {count}: {value}")
     return "\n".join(lines)
 
 
@@ -3306,7 +3571,11 @@ FILE_COLUMNS = {
 }
 
 
-def output_rows(iterator, headers, nl, arrays, json_cols):
+def output_rows(iterator, headers, nl, arrays, json_cols, ascii_=False):
+    # Duplicate column names would collide as dictionary keys, so rename
+    # later occurrences id, id -> id, id_2 - CSV and table output keep
+    # the original duplicate headers since they never build dictionaries
+    headers = dedupe_keys(headers)
     # We have to iterate two-at-a-time so we can know if we
     # should output a trailing comma or if we have reached
     # the last row.
@@ -3323,7 +3592,7 @@ def output_rows(iterator, headers, nl, arrays, json_cols):
             data = dict(zip(headers, data))
         line = "{firstchar}{serialized}{maybecomma}{lastchar}".format(
             firstchar=("[" if first else " ") if not nl else "",
-            serialized=json.dumps(data, default=json_binary),
+            serialized=json.dumps(data, default=json_binary, ensure_ascii=ascii_),
             maybecomma="," if (not nl and not is_last) else "",
             lastchar="]" if (is_last and not nl) else "",
         )
@@ -3338,7 +3607,7 @@ def maybe_json(value):
     if not isinstance(value, str):
         return value
     stripped = value.strip()
-    if not (stripped.startswith("{") or stripped.startswith("[")):
+    if not (stripped.startswith(("{", "["))):
         return value
     try:
         return json.loads(stripped)
@@ -3356,7 +3625,7 @@ def json_binary(value):
 def verify_is_dict(doc):
     if not isinstance(doc, dict):
         raise click.ClickException(
-            "Rows must all be dictionaries, got: {}".format(repr(doc)[:1000])
+            f"Rows must all be dictionaries, got: {repr(doc)[:1000]}"
         )
     return doc
 
@@ -3382,16 +3651,16 @@ def _register_functions(db, functions):
     # Check if this is a file path
     if "\n" not in functions and functions.endswith(".py"):
         try:
-            functions = pathlib.Path(functions).read_text()
+            functions = pathlib.Path(functions).read_text(encoding="utf-8-sig")
         except FileNotFoundError:
-            raise click.ClickException("File not found: {}".format(functions))
+            raise click.ClickException(f"File not found: {functions}")
 
     sqlite3.enable_callback_tracebacks(True)
     globals = {}
     try:
-        exec(functions, globals)
+        exec(functions, globals)  # noqa: S102
     except SyntaxError as ex:
-        raise click.ClickException("Error in functions definition: {}".format(ex))
+        raise click.ClickException(f"Error in functions definition: {ex}")
     # Register all callables in the locals dict:
     for name, value in globals.items():
         if callable(value) and not name.startswith("_"):
@@ -3404,3 +3673,32 @@ def _maybe_register_functions(db, functions_list):
     for functions in functions_list:
         if isinstance(functions, str) and functions.strip():
             _register_functions(db, functions)
+
+
+def _rows_from_code(code):
+    # code may be a path to a .py file
+    if "\n" not in code and code.endswith(".py"):
+        try:
+            code = pathlib.Path(code).read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            raise click.ClickException(f"File not found: {code}")
+    namespace: dict[str, Any] = {}
+    try:
+        exec(code, namespace)  # noqa: S102
+    except SyntaxError as ex:
+        raise click.ClickException(f"Error in --code: {ex}")
+    rows: Any = namespace.get("rows")
+    if callable(rows):
+        rows = rows()
+    if isinstance(rows, dict):
+        rows = [rows]
+    error = click.ClickException(
+        "--code must define a 'rows' function or iterable of rows to insert"
+    )
+    if rows is None or isinstance(rows, (str, bytes)):
+        raise error
+    try:
+        iter(rows)
+    except TypeError:
+        raise error
+    return rows
