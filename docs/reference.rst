@@ -94,6 +94,13 @@ sqlite_utils.utils.rows_from_file
 
 .. autofunction:: sqlite_utils.utils.rows_from_file
 
+.. _reference_export_rows_to_csv_file:
+
+sqlite_utils.export.rows_to_csv_file
+------------------------------------
+
+.. autofunction:: sqlite_utils.export.rows_to_csv_file
+
 .. _reference_utils_typetracker:
 
 sqlite_utils.utils.TypeTracker

@@ -3448,6 +3448,28 @@ The ``sqlite_utils.utils.rows_from_file()`` helper function can read rows (a seq
 .. autofunction:: sqlite_utils.utils.rows_from_file
    :noindex:
 
+.. _python_api_rows_to_csv_file:
+
+Writing rows to a CSV file
+==========================
+
+The ``sqlite_utils.export.rows_to_csv_file()`` helper function writes the results of a SQL query to a file as CSV. Pass it the cursor returned by ``db.execute()``:
+
+.. code-block:: python
+
+    from sqlite_utils import Database
+    from sqlite_utils.export import rows_to_csv_file
+
+    db = Database("creatures.db")
+    cursor = db.execute("select id, name from creatures")
+    with open("creatures.csv", "w", newline="", encoding="utf-8") as fp:
+        rows_to_csv_file(cursor, fp)
+
+Use ``dialect="excel-tab"`` for TSV and ``header=False`` to leave out the row of column names.
+
+.. autofunction:: sqlite_utils.export.rows_to_csv_file
+   :noindex:
+
 .. _python_api_maximize_csv_field_size_limit:
 
 Setting the maximum CSV field size limit
