@@ -2,7 +2,6 @@ import pytest
 
 from sqlite_utils import recipes
 
-
 OVERFLOWING_DATE = "999999999999999999999999999999-01-01"
 
 

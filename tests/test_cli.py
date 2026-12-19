@@ -685,7 +685,7 @@ def test_optimize(db_path, tables):
                         "c2": f"noun{i}",
                         "c3": f"adjective{i}",
                     }
-                    for i in range(10000)
+                    for i in range(1000)
                 ]
             )
         db.table("Gosh").enable_fts(["c1", "c2", "c3"], fts_version="FTS4")
@@ -711,7 +711,7 @@ def test_rebuild_fts_fixes_docsize_error(db_path):
             "c2": f"noun{i}",
             "c3": f"adjective{i}",
         }
-        for i in range(10000)
+        for i in range(1000)
     ]
     with db.conn:
         db.table("fts5_table").insert_all(records, pk="c1")
@@ -722,14 +722,14 @@ def test_rebuild_fts_fixes_docsize_error(db_path):
     assert list(db.table("fts5_table").search("verb1"))
     # Replicate docsize error from this issue for FTS5
     # https://github.com/simonw/sqlite-utils/issues/149
-    assert db.table("fts5_table_fts_docsize").count == 10000
+    assert db.table("fts5_table_fts_docsize").count == 1000
     db.table("fts5_table").insert_all(records, replace=True)
-    assert db.table("fts5_table").count == 10000
-    assert db.table("fts5_table_fts_docsize").count == 20000
+    assert db.table("fts5_table").count == 1000
+    assert db.table("fts5_table_fts_docsize").count == 2000
     # Running rebuild-fts should fix this
     result = CliRunner().invoke(cli.cli, ["rebuild-fts", db_path, "fts5_table"])
     assert result.exit_code == 0
-    assert db.table("fts5_table_fts_docsize").count == 10000
+    assert db.table("fts5_table_fts_docsize").count == 1000
 
 
 @pytest.mark.parametrize(
@@ -912,10 +912,11 @@ def test_hidden_functions_are_hidden(db_path):
     assert "_two" not in functions
 
 
-def test_query_functions_from_file(db_path, tmp_path):
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_query_functions_from_file(db_path, tmp_path, encoding):
     # Create a temporary file with function definitions
     functions_file = tmp_path / "my_functions.py"
-    functions_file.write_text(TEST_FUNCTIONS)
+    functions_file.write_text(TEST_FUNCTIONS, encoding=encoding)
 
     result = CliRunner().invoke(
         cli.cli,
@@ -1184,6 +1185,8 @@ def test_query_memory_does_not_create_file(tmpdir):
             ["-c", "name", "--limit", "1", "--offset", "1"],
             '[{"name": "Pancakes"}]',
         ),
+        (["--limit", "0"], "[]"),
+        (["--limit", "0", "--offset", "1"], "[]"),
         # --offset without --limit
         (
             ["-c", "name", "--offset", "1"],
@@ -1580,6 +1583,21 @@ def test_create_view_replace():
             'CREATE VIEW "version" AS select sqlite_version()'
             == db.view("version").schema
         )
+
+
+def test_create_view_failed_replacement_preserves_view(tmp_path):
+    path = tmp_path / "test.db"
+    with Database(path) as db:
+        db.create_view("report", "select 1 as total")
+
+    result = CliRunner().invoke(
+        cli.cli, ["create-view", str(path), "report", "select from", "--replace"]
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, sqlite3.OperationalError)
+    with Database(path) as db:
+        assert list(db.view("report").rows) == [{"total": 1}]
 
 
 def test_drop_table():
@@ -2006,6 +2024,18 @@ def test_transform_strict_option_with_invalid_data(db_path):
     assert dogs.strict is False
     assert list(dogs.rows) == [{"id": "not-an-integer"}]
     assert not any(name.startswith("dogs_new_") for name in db.table_names())
+
+
+def test_transform_preserves_column_collation(db_path):
+    db = Database(db_path)
+    db.execute("CREATE TABLE dogs (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE)")
+
+    result = CliRunner().invoke(
+        cli.cli, ["transform", db_path, "dogs", "--rename", "name", "dog_name"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert '"dog_name" TEXT COLLATE "NOCASE"' in db.table("dogs").schema
 
 
 def test_transform_column_to_any(db_path):

@@ -308,6 +308,22 @@ def test_transform_remove_a_not_null(fresh_db):
     )
 
 
+def test_transform_not_null_false_leaves_nullable_column_nullable(fresh_db):
+    # not_null={"col": False} on a column that was already nullable
+    # used to add NOT NULL to it
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo", "age": None}, pk="id")
+    dogs.transform(not_null={"age": False})
+    assert dogs.schema == (
+        'CREATE TABLE "dogs" (\n'
+        '   "id" INTEGER PRIMARY KEY,\n'
+        '   "name" TEXT,\n'
+        '   "age" TEXT\n'
+        ")"
+    )
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo", "age": None}]
+
+
 @pytest.mark.parametrize("not_null", [{"age"}, {"age": True}])
 def test_transform_add_not_null_with_rename(fresh_db, not_null):
     dogs = fresh_db.table("dogs")
@@ -442,6 +458,50 @@ def test_transform_drop_foreign_keys(fresh_db, use_pragma_foreign_keys):
         assert fresh_db.conn.execute("PRAGMA foreign_keys").fetchone()[0]
 
 
+@pytest.mark.parametrize("keep_table", [None, "backup"])
+def test_transform_before_swap(fresh_db, keep_table):
+    people = fresh_db.table('my "people"')
+    person = {"id": 1, "first": "Cleo", "last": "Smith"}
+    people.insert(person, pk="id")
+    calls = []
+
+    def combine_names(original, replacement):
+        calls.append(original)
+        old = fresh_db.table(original).get(1)
+        new = fresh_db.table(replacement)
+        assert new.get(1) == {"id": 1, "name": "Cleo"}
+        new.update(1, {"name": old["first"] + " " + old["last"]})
+
+    people.transform(
+        rename={"first": "name"},
+        drop={"last"},
+        keep_table=keep_table,
+        before_swap=combine_names,
+    )
+    assert calls == [people.name]
+    assert people.get(1) == {"id": 1, "name": "Cleo Smith"}
+    if keep_table:
+        assert fresh_db.table(keep_table).get(1) == person
+
+
+def test_transform_before_swap_rollback(fresh_db):
+    fresh_db.execute("PRAGMA foreign_keys=ON")
+    dogs = fresh_db.table("dogs").insert({"id": 1, "age": "05"}, pk="id")
+    schema = dogs.schema
+
+    def reject(original, replacement):
+        assert fresh_db.table(replacement).get(1)["age"] == 5
+        fresh_db.table("audit").insert({"table_name": original})
+        raise ValueError("Lost leading zero")
+
+    with pytest.raises(ValueError, match="Lost leading zero"):
+        dogs.transform(types={"age": int}, before_swap=reject)
+    assert fresh_db.table_names() == ["dogs"]
+    assert dogs.schema == schema
+    assert dogs.get(1)["age"] == "05"
+    assert fresh_db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
 def test_transform_verify_foreign_keys(fresh_db):
     fresh_db.conn.execute("PRAGMA foreign_keys=ON")
     fresh_db.table("authors").insert({"id": 3, "name": "Tina"}, pk="id")
@@ -500,7 +560,10 @@ def test_transform_on_delete_cascade_does_not_delete_records(
 
 
 @pytest.mark.parametrize("on_delete", ["CASCADE", "SET NULL", "SET DEFAULT", "cascade"])
-def test_transform_in_transaction_refuses_destructive_on_delete(fresh_db, on_delete):
+@pytest.mark.parametrize("referenced_table", ["authors", "AUTHORS"])
+def test_transform_in_transaction_refuses_destructive_on_delete(
+    fresh_db, on_delete, referenced_table
+):
     # PRAGMA foreign_keys is a no-op inside a transaction, so transforming a
     # table referenced by ON DELETE CASCADE / SET NULL / SET DEFAULT foreign
     # keys inside an open transaction would fire those actions when the old
@@ -511,7 +574,7 @@ def test_transform_in_transaction_refuses_destructive_on_delete(fresh_db, on_del
         CREATE TABLE books (
             id INTEGER PRIMARY KEY,
             title TEXT,
-            author_id INTEGER REFERENCES authors(id) ON DELETE {on_delete}
+            author_id INTEGER REFERENCES {referenced_table}(id) ON DELETE {on_delete}
         );
         """)
     fresh_db.table("authors").insert({"id": 1, "name": "Ursula K. Le Guin"})
@@ -1090,6 +1153,44 @@ def test_transform_preserves_column_unique_collation(fresh_db):
         people.insert({"id": 2, "full_name": "cleo"})
 
 
+def test_transform_preserves_column_collation(fresh_db):
+    fresh_db.execute("""
+        CREATE TABLE people (
+            id INTEGER PRIMARY KEY,
+            name TEXT COLLATE NOCASE NOT NULL,
+            code TEXT COLLATE RTRIM,
+            age INTEGER
+        )
+    """)
+    people = fresh_db.table("people")
+    people.insert({"id": 1, "name": "Cleo", "code": "a", "age": 5})
+
+    people.transform(types={"age": str})
+
+    assert '"name" TEXT COLLATE "NOCASE" NOT NULL' in people.schema
+    assert '"code" TEXT COLLATE "RTRIM"' in people.schema
+    assert people.columns_dict["age"] is str
+    assert fresh_db.execute(
+        "select count(*) from people where name = 'cleo'"
+    ).fetchone() == (1,)
+
+
+def test_transform_collation_follows_renamed_column_and_drop(fresh_db):
+    fresh_db.execute("""
+        CREATE TABLE people (
+            id INTEGER PRIMARY KEY,
+            name TEXT COLLATE NOCASE,
+            nickname TEXT COLLATE NOCASE
+        )
+    """)
+    people = fresh_db.table("people")
+
+    people.transform(rename={"name": "full_name"}, drop={"nickname"})
+
+    assert '"full_name" TEXT COLLATE "NOCASE"' in people.schema
+    assert "nickname" not in people.schema
+
+
 def test_transform_drops_entire_composite_unique_constraint(fresh_db):
     fresh_db.execute("""
         CREATE TABLE memberships (
@@ -1289,6 +1390,22 @@ def test_transform_restores_legacy_alter_table_setting(fresh_db):
     assert sqls[-1] == "PRAGMA legacy_alter_table=ON;"
     dogs.transform(types={"name": str})
     assert fresh_db.execute("PRAGMA legacy_alter_table").fetchone()[0] == 1
+
+
+def test_failed_transform_restores_legacy_alter_table_setting(fresh_db):
+    if sqlite3.sqlite_version_info < (3, 25, 0):
+        pytest.skip("legacy_alter_table pragma requires SQLite 3.25 or higher")
+    dogs = fresh_db.table("dogs").insert({"id": 1, "name": "Cleo"}, pk="id")
+    fresh_db.table("dogs_backup").insert({"id": 2}, pk="id")
+    fresh_db.execute("create view dogs_view as select name from dogs")
+    fresh_db.execute("PRAGMA legacy_alter_table=OFF")
+
+    with pytest.raises(OperationalError, match="already another table or index"):
+        dogs.transform(keep_table="dogs_backup")
+
+    assert fresh_db.execute("PRAGMA legacy_alter_table").fetchone() == (0,)
+    fresh_db.rename_table("dogs", "renamed_dogs")
+    assert list(fresh_db.view("dogs_view").rows) == [{"name": "Cleo"}]
 
 
 def test_transform_preserves_check_constraints(fresh_db):

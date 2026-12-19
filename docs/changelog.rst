@@ -4,6 +4,95 @@
  Changelog
 ===========
 
+.. _v4_4:
+
+4.4 (2026-12-14)
+----------------
+
+``table.transform()`` and ``table.extract()`` now accept a ``before_swap=`` callback. You can use this to :ref:`inspect or modify the replacement table <python_api_before_swap>` after the rows have been copied but before it takes the place of the original. (`#1064 <https://github.com/simonw/sqlite-utils/pull/1064>`__)
+
+**Table transformations and foreign keys**
+
+- ``table.transform()`` and ``table.extract()`` now recognize foreign keys that refer to the table using different capitalization, such as ``REFERENCES AUTHORS`` for a table called ``authors``. Thanks, `Ruijie Qiu <https://github.com/cupidryan2-art>`__. (:issue:`1037`, `#1038 <https://github.com/simonw/sqlite-utils/pull/1038>`__)
+- ``table.transform()`` now restores the previous value of ``PRAGMA legacy_alter_table`` even if the transformation fails. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1052`, `#1053 <https://github.com/simonw/sqlite-utils/pull/1053>`__)
+- ``db.add_foreign_keys()`` now accepts an iterator or generator of foreign key definitions. Thanks, `xroneyaa <https://github.com/xroneyaa>`__. (:issue:`1046`, `#1047 <https://github.com/simonw/sqlite-utils/pull/1047>`__)
+
+**Migrations**
+
+- ``sqlite-utils migrate`` now checks ``--stop-before`` against all migration sets before applying any migrations. Thanks, `Samran Asif <https://github.com/webdevsamran>`__. (:issue:`870`, `#871 <https://github.com/simonw/sqlite-utils/pull/871>`__)
+- ``sqlite-utils migrate``, ``sqlite-utils create-migration`` and ``--record`` now work with Python migration files saved as UTF-8 with a byte order mark (BOM). Thanks, `Duc Nguyen Tien <https://github.com/ducnt3>`__. (:issue:`1035`, `#1036 <https://github.com/simonw/sqlite-utils/pull/1036>`__)
+- The ``add_migration()`` and ``append_to_last()`` methods on :class:`~sqlite_utils.migrations.MigrationsFile` now raise ``TypeError`` if you pass a single string as ``statements``.  Thanks, `Manav <https://github.com/manav4u>`__. (:issue:`1061`, `#1062 <https://github.com/simonw/sqlite-utils/pull/1062>`__)
+
+**Importing data**
+
+- ``sqlite-utils memory`` no longer combines rows from different files when a generated table name matches another input filename. Thanks, `biefan <https://github.com/biefan>`__. (:issue:`1005`, `#1006 <https://github.com/simonw/sqlite-utils/pull/1006>`__)
+- ``rows_from_file()`` now raises ``RowError`` if a CSV or TSV row has extra values and storing them under ``extras_key=`` would overwrite a value in an existing column. Thanks, `Huma Ali <https://github.com/humaali-create>`__. (:issue:`1059`, `#1060 <https://github.com/simonw/sqlite-utils/pull/1060>`__)
+- When you pass an iterator or generator as ``hash_id_columns=``, sqlite-utils now uses the specified columns for every row. Thanks, `eric <https://github.com/0xeriiic>`__. (:issue:`991`, `#992 <https://github.com/simonw/sqlite-utils/pull/992>`__)
+- Fixed a performance regression in :ref:`v4_3` that slowed down ``table.insert_all()``. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`1032`, `#1033 <https://github.com/simonw/sqlite-utils/pull/1033>`__)
+
+**Other fixes**
+
+- ``db.create_view(..., replace=True)`` and ``sqlite-utils create-view --replace`` now keep the existing view if SQLite rejects the replacement SQL. Thanks, `Ekin SAĞCAN <https://github.com/ekinsagcan>`__. (:issue:`1048`, `#1049 <https://github.com/simonw/sqlite-utils/pull/1049>`__)
+- ``table.detect_fts()`` now handles table names containing double quotes. Thanks, `Khushal Dangar <https://github.com/khushalx>`__. (:issue:`984`, `#985 <https://github.com/simonw/sqlite-utils/pull/985>`__)
+- On SQLite versions before 3.30.0, ``table.search()`` can now sort results by rank for FTS5 tables with names containing spaces or double quotes.
+- Python files passed to ``--functions`` and to ``sqlite-utils insert --code`` or ``sqlite-utils upsert --code`` can now start with a UTF-8 byte order mark.
+
+.. _v4_3:
+
+4.3 (2026-12-10)
+----------------
+
+Migrations can now be created and checked from the command line. (`#1028 <https://github.com/simonw/sqlite-utils/pull/1028>`__)
+
+- The ``create-table``, ``add-column``, ``transform``, ``create-index`` and ``drop-table`` commands have a new ``--record`` option, or ``-R`` for short. Instead of changing the database, the command adds the equivalent Python API call to ``migrations.py`` as a new migration, after checking it against the database in a dry run. ``--record-to`` writes to a specific file, and ``--append`` adds a step to the most recent migration instead of creating a new one. See :ref:`migrations_record`.
+- New ``sqlite-utils create-migration`` command for adding an empty migration to ``migrations.py``. ``create-migration --from-schema`` creates a first migration that recreates the schema of an existing database. See :ref:`migrations_create` and :ref:`migrations_bootstrap`.
+- New ``sqlite-utils migrate --dry-run`` option, which applies pending migrations inside a transaction that is then rolled back, to check that they apply cleanly. In Python, use ``migrations.apply(db, dry_run=True)`` or the new :func:`~sqlite_utils.migrations.dry_run` context manager. See :ref:`migrations_dry_run`.
+- New :class:`~sqlite_utils.migrations.MigrationsFile` class for adding migrations to a ``migrations.py`` file from Python, and :func:`~sqlite_utils.migrations.schema_migration_source` function for generating a migration from an existing database. See :ref:`migrations_file`.
+- ``sqlite-utils migrate`` no longer finds ``migrations.py`` files in directories whose names start with a ``.``, in ``node_modules`` directories or in Python virtual environments, so files belonging to installed packages are not picked up. See :ref:`migrations_running`.
+
+Fixes:
+
+- ``table.upsert()`` and ``table.upsert_all()`` now use ``INSERT ... ON CONFLICT DO UPDATE`` on SQLite 3.24 to 3.34. Previously ``db.supports_on_conflict`` was ``False`` on those versions, so upserts fell back to ``INSERT OR IGNORE`` and silently skipped new rows that violated a ``NOT NULL`` constraint instead of raising an error. (:issue:`976`)
+- ``table.insert_all()`` and ``table.upsert_all()`` with rows provided as lists now work with ``hash_id=`` and ``hash_id_columns=``. Previously no hash was calculated and each value was stored one column to the left. Thanks, `YouKnowChatta <https://github.com/YouKnowChatta>`__. (:issue:`997`, `#998 <https://github.com/simonw/sqlite-utils/pull/998>`__)
+- ``sqlite-utils insert`` now rejects JSON input that is a single value such as ``""`` or ``null``, rather than an object or an array. Previously ``--truncate`` with that input deleted all existing rows. Thanks, `xudukongju <https://github.com/xudukongju>`__. (:issue:`978`, `#979 <https://github.com/simonw/sqlite-utils/pull/979>`__)
+- NumPy booleans such as ``np.bool_(True)`` are now stored as SQLite integers. Previously they were stored as ``BLOB`` values, or raised a ``KeyError`` when used to create a new column. Thanks, `HendyGH <https://github.com/HendyGH>`__. (:issue:`974`, `#1004 <https://github.com/simonw/sqlite-utils/pull/1004>`__)
+- ``sqlite-utils insert-files --text`` now reads files as UTF-8 by default, as documented. Previously it used the system's locale encoding. Thanks, `zhengyu chen <https://github.com/Mint0424>`__. (:issue:`952`, `#953 <https://github.com/simonw/sqlite-utils/pull/953>`__)
+- ``sqlite-utils insert --stop-after 0`` and ``sqlite-utils upsert --stop-after 0`` now insert no rows. Previously they inserted every row. Thanks, `Chen Yufeiyang <https://github.com/feiiiiii5>`__. (:issue:`1020`, `#1021 <https://github.com/simonw/sqlite-utils/pull/1021>`__)
+
+Other changes:
+
+- Dropped support for Python 3.10, which reached end of life in October 2026. Python 3.15 is now listed as supported.
+
+.. _v4_2_2:
+
+4.2.2 (2026-11-29)
+------------------
+
+Fixes for ``upsert()`` and ``upsert_all()``:
+
+- ``table.upsert_all()`` no longer overwrites existing values with ``NULL`` when records in the same batch have different keys. Each record now only updates the columns it provides. (:issue:`873`)
+- ``table.upsert()`` and ``table.upsert_all()`` no longer raise ``IntegrityError`` when updating an existing row with a record that omits a ``NOT NULL`` column that has no default. An upsert that would create a new row without that column still raises the error. (:issue:`878`)
+- SQL ``conversions=`` are now applied once when an upsert updates an existing row. Previously they were applied twice, so a conversion such as ``? * 100`` stored the wrong value. Thanks, `Sanidhya Saluja <https://github.com/sanidhyasaluja>`__. (:issue:`946`, `#947 <https://github.com/simonw/sqlite-utils/pull/947>`__)
+
+Fixes for full-text search:
+
+- ``table.enable_fts(..., fts_version="FTS4", create_triggers=True)`` now creates triggers that work. Previously any update or delete of an indexed row raised ``sqlite3.OperationalError: SQL logic error``. Existing FTS4 tables keep their old triggers until you run ``table.enable_fts(..., replace=True)`` or ``sqlite-utils enable-fts ... --replace``. With the new FTS4 triggers a row that is skipped by ``UPDATE OR IGNORE`` is removed from the search index. Thanks, `Caldera <https://github.com/Muguett-DBY>`__. (:issue:`922`, `#923 <https://github.com/simonw/sqlite-utils/pull/923>`__)
+- ``table.detect_fts()`` no longer treats ``_`` and ``%`` in a table name as wildcards, which could cause ``table.search()`` to use the search index belonging to a different table. Thanks, `Ilya Khalafi <https://github.com/IlyaKhalafi>`__. (:issue:`930`, `#931 <https://github.com/simonw/sqlite-utils/pull/931>`__)
+- ``table.enable_fts()``, ``table.search()`` and ``table.search_sql()`` now accept an iterator or generator of column names. Thanks, `Syed Ahnaf Raza <https://github.com/syahra712>`__. Thanks, `Pengyi Peng <https://github.com/pengpengyi92>`__. (:issue:`902`, `#903 <https://github.com/simonw/sqlite-utils/pull/903>`__, :issue:`942`, `#943 <https://github.com/simonw/sqlite-utils/pull/943>`__)
+
+Other fixes:
+
+- Carriage returns inside quoted CSV and TSV fields are now preserved on import. Previously ``\r\n`` and ``\r`` inside a quoted value were stored as ``\n``. This affects ``sqlite-utils insert --csv``, ``--tsv``, ``sqlite-utils memory`` and ``rows_from_file()``. Thanks, `Agustin Saiz <https://github.com/agustin18>`__. (:issue:`895`, `#897 <https://github.com/simonw/sqlite-utils/pull/897>`__)
+- ``table.transform()`` now preserves ``COLLATE`` clauses on columns. Previously a ``TEXT COLLATE NOCASE`` column silently became case-sensitive after any transform. Thanks, `Yewan Moon <https://github.com/Mo0nl19ht>`__. (:issue:`954`, `#955 <https://github.com/simonw/sqlite-utils/pull/955>`__)
+- ``table.transform(not_null={"column": False})`` no longer adds a ``NOT NULL`` constraint to a column that was already nullable. (:issue:`944`)
+- Calling ``table.convert()`` more than once with different callables that share a name, such as two ``dict.get`` methods, now runs the correct callable each time. Thanks, `Zihan Dai <https://github.com/PDGGK>`__. (:issue:`910`, `#911 <https://github.com/simonw/sqlite-utils/pull/911>`__)
+- numpy integer and floating point scalars such as ``np.int64(5)`` are now stored as SQLite integers and floats. Previously they were stored as ``BLOB`` values. Thanks, `Tanbir Hossain Ramim <https://github.com/TanbirRamim>`__. (:issue:`876`, `#877 <https://github.com/simonw/sqlite-utils/pull/877>`__)
+- ``table.analyze_column()`` and ``sqlite-utils analyze-tables`` now handle columns containing ``NULL`` values correctly. They previously reported wrong counts, could raise ``TypeError`` when counts were tied and could omit values from the results. ``analyze-tables --save`` now stores a JSON ``null`` for a null value where it used to store the string ``"None"``. (:issue:`887`)
+- ``rows_from_file()`` now respects ``ignore_extras=`` and ``extras_key=`` for TSV files and for files where the format is detected automatically. (:issue:`892`)
+- ``table.insert_all(..., truncate=True)`` and ``sqlite-utils insert --truncate`` now delete the existing rows when the new input is empty, for example a JSON ``[]`` or a CSV file with only a header row. Previously the existing rows were left in place. Thanks, `Peter Olkhovets <https://github.com/peterolkhov>`__. (:issue:`935`, `#936 <https://github.com/simonw/sqlite-utils/pull/936>`__)
+- ``sqlite-utils rows --limit 0`` now returns no rows. Previously it returned every row in the table. Thanks, `LucioLiu <https://github.com/LucioLiu>`__. (:issue:`964`, `#965 <https://github.com/simonw/sqlite-utils/pull/965>`__)
+- ``rows_from_file()`` now closes the buffered reader it creates when detecting the format of a JSON file, avoiding a ``ResourceWarning``.
+
 .. _v4_2_1:
 
 4.2.1 (2026-08-13)

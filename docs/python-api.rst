@@ -1105,6 +1105,8 @@ You can skip inserting any records that have a primary key that already exists u
 
 You can delete all the existing rows in the table before inserting the new records using ``truncate=True``. This is useful if you want to replace the data in the table.
 
+An empty iterable, or a list or tuple iterator containing only column names, will also delete all existing rows when ``truncate=True``.
+
 Pass ``analyze=True`` to run ``ANALYZE`` against the table after inserting the new records.
 
 .. note::
@@ -2015,6 +2017,8 @@ A column-level check is removed if its owning column is dropped. Dropping a colu
 
 Comments immediately before or after a column definition are preserved too. They move with that column if it is renamed or reordered, and are removed if the column is dropped. A comment between two column definitions is treated as belonging to the following column.
 
+Column collations such as ``name TEXT COLLATE NOCASE`` are preserved as well. They move with the column if it is renamed, and are removed if the column is dropped.
+
 .. _python_api_transform_views:
 
 Tables referenced by views
@@ -2026,6 +2030,35 @@ A view that references a column which the transform renamed or dropped will rema
 
 To achieve this, the SQL produced by ``transform_sql()`` turns on ``PRAGMA legacy_alter_table`` for its ``ALTER TABLE ... RENAME TO`` statements, then restores the pragma to the value it had when the SQL was generated - without this, SQLite would attempt to rewrite references to the renamed table in every view definition, which fails when a view references the table that was just dropped.
 
+.. _python_api_before_swap:
+
+Inspecting or modifying the replacement table
+---------------------------------------------
+
+Pass a function as ``before_swap=`` to ``table.transform()``. It runs once, after sqlite-utils has copied all rows into the replacement table and before it drops the original table or renames it with ``keep_table=``.
+
+The function receives the original table name as its first argument and the temporary name of the replacement table as its second. Both are strings you can pass directly to ``db.table()``.
+
+For example, you can combine two columns into one by reading a column that would otherwise be dropped.
+
+.. code-block:: python
+
+    def combine_names(original, replacement):
+        people = db.table(replacement)
+        for row in db.table(original).rows:
+            name = row["first"] + " " + row["last"]
+            people.update(row["id"], {"name": name})
+
+    db.table("people").transform(
+        rename={"first": "name"},
+        drop={"last"},
+        before_swap=combine_names,
+    )
+
+The callback runs inside the transaction, before sqlite-utils recreates the indexes on the replacement table.
+
+To cancel the transformation, raise an exception. This rolls back the transformation and any writes the callback made on that connection, then propagates the exception to the caller. The callback's return value is ignored.
+
 .. _python_api_transform_sql:
 
 Custom transformations with .transform_sql()
@@ -2033,7 +2066,7 @@ Custom transformations with .transform_sql()
 
 The ``.transform()`` method can handle most cases, but it does not automatically upgrade indexes, views or triggers associated with the table that is being transformed.
 
-If you want to do something more advanced, you can call the ``table.transform_sql(...)`` method with the same arguments that you would have passed to ``table.transform(...)``.
+If you want to do something more advanced, you can call the ``table.transform_sql(...)`` method with the same arguments that you would have passed to ``table.transform(...)``, apart from ``before_swap=``.
 
 This method will return a list of SQL statements that should be executed to implement the change. You can then make modifications to that SQL - or add additional SQL statements - before executing it yourself.
 
@@ -2225,6 +2258,30 @@ This produces a lookup table like so:
 
 Rows where every extracted column is ``null`` are not extracted: no record is created for them in the lookup table and their foreign key column is left as ``null``. When extracting multiple columns, rows where at least one of the extracted columns has a value will be extracted as usual.
 
+The foreign key can reuse the name of a column you are extracting. If it would overwrite a column you are keeping, ``.extract()`` raises ``sqlite_utils.db.AlterError``.
+
+As with ``.transform()``, you can pass a :ref:`before_swap callback <python_api_before_swap>`. Both names refer to versions of the source table. The original still has the extracted columns plus a temporary column containing lookup IDs. The replacement has the new foreign key, and the lookup table has already been populated.
+
+For example, you can check that looking up each tree's species gives you the original value. Raising an exception rolls back the entire extraction, including any changes to the lookup table.
+
+.. code-block:: python
+
+    from sqlite_utils.db import quote_identifier
+
+    def check_species(original, replacement):
+        mismatch = db.execute(f"""
+            select old.id
+            from {quote_identifier(original)} as old
+            left join {quote_identifier(replacement)} as new on new.id = old.id
+            left join Species on Species.id = new.Species_id
+            where new.id is null or old.Species is not Species.Species
+            limit 1
+        """).fetchone()
+        if mismatch:
+            raise ValueError(f"Species changed for tree {mismatch[0]}")
+
+    db.table("Trees").extract("Species", before_swap=check_species)
+
 .. note::
     In the CLI: :ref:`sqlite-utils extract <cli_extract>`
 
@@ -2303,7 +2360,7 @@ For example:
 
     db.table("niche_museums").insert({
         "name": "The Bigfoot Discovery Museum",
-        "url": "http://bigfootdiscoveryproject.com/"
+        "url": "http://bigfootdiscoveryproject.com/",
         "hours": {
             "Monday": [11, 18],
             "Wednesday": [11, 18],
@@ -2345,6 +2402,8 @@ You can specify an upper case conversion for a specific column like so:
     # [{'name': 'THE BIGFOOT DISCOVERY MUSEUM'}]
 
 The dictionary key is the column name to be converted. The value is the SQL fragment to use, with a ``?`` placeholder for the original value.
+
+With ``upsert()`` and ``upsert_all()``, conversions are applied once to each incoming non-primary-key value, whether a row is inserted or updated. The legacy upsert implementation (``use_old_upsert=True``) ignores conversions on primary-key columns.
 
 A more useful example: if you are working with `SpatiaLite <https://www.gaia-gis.it/fossil/libspatialite/index>`__ you may find yourself wanting to create geometry values from a WKT value. Code to do that could look like this:
 

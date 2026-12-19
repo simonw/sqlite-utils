@@ -13,7 +13,7 @@ import secrets
 import textwrap
 import uuid
 from collections import namedtuple
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import (
@@ -35,6 +35,7 @@ from .create_table_parser import (
     check_references_identifier,
     parse_autoincrement,
     parse_checks,
+    parse_column_collations,
     parse_column_comments,
     parse_uniques,
     rewrite_check_expression,
@@ -421,6 +422,7 @@ if np:
                 np.float16: "REAL",
                 np.float32: "REAL",
                 np.float64: "REAL",
+                np.bool_: "INTEGER",
             }
         )
     except AttributeError:
@@ -1167,6 +1169,8 @@ class Database:
     @property
     def supports_on_conflict(self) -> bool:
         # SQLite's upsert is implemented as INSERT INTO ... ON CONFLICT DO ...
+        # SQLite 3.24 to 3.34 require an explicit conflict target, so the
+        # probe includes one: https://github.com/simonw/sqlite-utils/issues/976
         if not hasattr(self, "_supports_on_conflict"):
             table_name = f"t{secrets.token_hex(16)}"
             try:
@@ -1179,7 +1183,7 @@ class Database:
                     )
                     self.conn.execute(
                         f"insert into {table_name} (id, name) values (1, 'two') "
-                        "on conflict do update set name = 'two'"
+                        "on conflict(id) do update set name = 'two'"
                     )
                     self._supports_on_conflict = True
             except sqlite3.OperationalError:
@@ -1444,6 +1448,7 @@ class Database:
         _column_comments: Mapping[str, ColumnComments] | None = None,
         _autoincrement: str | None = None,
         _uniques: Iterable[Unique] | None = None,
+        _column_collations: Mapping[str, str] | None = None,
     ) -> str:
         """
         Returns the SQL ``CREATE TABLE`` statement for creating the specified table.
@@ -1492,6 +1497,10 @@ class Database:
         column_comments = {
             resolve_casing(name, columns): comments
             for name, comments in (_column_comments or {}).items()
+        }
+        column_collations = {
+            resolve_casing(name, columns): collation
+            for name, collation in (_column_collations or {}).items()
         }
         checks = list(_checks or ())
         checks_by_column: dict[str, list[Check]] = {}
@@ -1609,6 +1618,10 @@ class Database:
                 raise ValueError("AUTOINCREMENT requires a single-column primary key")
         for column_name, column_type in column_items:
             column_extras = []
+            if column_name in column_collations:
+                column_extras.append(
+                    f"COLLATE {quote_identifier(column_collations[column_name])}"
+                )
             if column_name == single_pk:
                 column_extras.append("PRIMARY KEY")
                 if column_name == _autoincrement:
@@ -1861,15 +1874,13 @@ class Database:
             raise ValueError("Use one or the other of ignore/replace, not both")
         create_sql = f"CREATE VIEW {quote_identifier(name)} AS {sql}"
         if (ignore or replace) and name in self.view_names():
-            # View exists already
-            if ignore:
+            if ignore or create_sql == self[name].schema:
                 return self
-            elif replace:
-                # If SQL is the same, do nothing
-                if create_sql == self[name].schema:
-                    return self
+            with self.atomic():
                 self[name].drop()
-        self.execute(create_sql)
+                self.execute(create_sql)
+        else:
+            self.execute(create_sql)
         return self
 
     def m2m_table_candidates(self, table: str, other_table: str) -> list[str]:
@@ -1900,7 +1911,8 @@ class Database:
           tuples - for compound foreign keys, ``column`` and ``other_column`` can
           be tuples of column names
         """
-        # foreign_keys is a list of explicit 4-tuples
+        # Validation and schema construction both iterate these definitions.
+        foreign_keys = list(foreign_keys)
         if not all(
             isinstance(fk, ForeignKey)
             or (isinstance(fk, (list, tuple)) and len(fk) == 4)
@@ -2303,6 +2315,8 @@ class Table(Queryable):
         strict: bool = False,
     ):
         super().__init__(db, name)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         self._defaults = {
             "pk": pk,
             "foreign_keys": foreign_keys,
@@ -2582,6 +2596,8 @@ class Table(Queryable):
         defaults = self.value_or_default("defaults", defaults)
         hash_id = self.value_or_default("hash_id", hash_id)
         hash_id_columns = self.value_or_default("hash_id_columns", hash_id_columns)
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         extracts = self.value_or_default("extracts", extracts)
         strict = self.value_or_default("strict", strict)
 
@@ -2655,6 +2671,7 @@ class Table(Queryable):
         column_order: list[str] | None = None,
         keep_table: str | None = None,
         strict: bool | None = None,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Apply an advanced alter table, including operations that are not supported by
@@ -2684,10 +2701,11 @@ class Table(Queryable):
           dropped
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
+        :param before_swap: Called with the original and replacement table names after copying the rows. Raise an exception to roll back the transformation.
         """
         if not self.exists():
             raise ValueError("Cannot transform a table that doesn't exist yet")
-        sqls = self.transform_sql(
+        new_table_name, create_and_copy, swap = self._transform_plan(
             types=types,
             rename=rename,
             drop=drop,
@@ -2717,11 +2735,12 @@ class Table(Queryable):
             # actions - so dropping the old table would still fire destructive
             # actions on any tables that reference it. Refuse rather than
             # silently modify or delete those rows.
+            folded_table_name = fold_identifier_case(self.name)
             destructive_fks = [
                 (table.name, fk)
                 for table in self.db.tables
                 for fk in table.foreign_keys
-                if fk.other_table == self.name
+                if fold_identifier_case(fk.other_table) == folded_table_name
                 and fk.on_delete in ("CASCADE", "SET NULL", "SET DEFAULT")
             ]
             if destructive_fks:
@@ -2742,6 +2761,7 @@ class Table(Queryable):
                     )
                 )
         defer_foreign_keys_was_on = False
+        legacy_alter_table = self.db.execute("PRAGMA legacy_alter_table").fetchone()
         try:
             if should_disable_foreign_keys:
                 self.db.execute("PRAGMA foreign_keys=0;")
@@ -2752,7 +2772,11 @@ class Table(Queryable):
                 if not defer_foreign_keys_was_on:
                     self.db.execute("PRAGMA defer_foreign_keys=ON;")
             with self.db.atomic():
-                for sql in sqls:
+                for sql in create_and_copy:
+                    self.db.execute(sql)
+                if before_swap is not None:
+                    before_swap(self.name, new_table_name)
+                for sql in swap:
                     self.db.execute(sql)
                 # Run the foreign_key_check before we commit
                 if pragma_foreign_keys_was_on:
@@ -2761,6 +2785,11 @@ class Table(Queryable):
                     ).fetchall()
                     if foreign_key_violations:
                         raise sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+        except BaseException:
+            # Rolling back the schema does not restore this connection setting.
+            if legacy_alter_table is not None:
+                self.db.execute(f"PRAGMA legacy_alter_table={legacy_alter_table[0]};")
+            raise
         finally:
             if should_defer_foreign_keys and not defer_foreign_keys_was_on:
                 self.db.execute("PRAGMA defer_foreign_keys=OFF;")
@@ -2809,6 +2838,41 @@ class Table(Queryable):
         :param strict: Set to ``True`` to make the table strict or ``False`` to make it
           non-strict. Defaults to ``None``, which preserves the existing strict mode.
         """
+        _, create_and_copy, swap = self._transform_plan(
+            types=types,
+            rename=rename,
+            drop=drop,
+            pk=pk,
+            not_null=not_null,
+            defaults=defaults,
+            drop_foreign_keys=drop_foreign_keys,
+            add_foreign_keys=add_foreign_keys,
+            foreign_keys=foreign_keys,
+            column_order=column_order,
+            tmp_suffix=tmp_suffix,
+            keep_table=keep_table,
+            strict=strict,
+        )
+        return create_and_copy + swap
+
+    def _transform_plan(
+        self,
+        *,
+        types: dict | None,
+        rename: dict | None,
+        drop: Iterable | None,
+        pk: Any | None,
+        not_null: Iterable[str] | None,
+        defaults: dict[str, Any] | None,
+        drop_foreign_keys: Iterable | None,
+        add_foreign_keys: ForeignKeysType | None,
+        foreign_keys: ForeignKeysType | None,
+        column_order: list[str] | None,
+        keep_table: str | None,
+        strict: bool | None,
+        tmp_suffix: str | None = None,
+    ) -> tuple[str, list[str], list[str]]:
+        """Return the replacement table name and the SQL to run on either side of before_swap."""
         if strict is True and not self.db.supports_strict:
             raise TransformError("SQLite does not support STRICT tables")
         types = types or {}
@@ -2843,6 +2907,7 @@ class Table(Queryable):
         try:
             existing_checks = self.checks
             existing_column_comments = parse_column_comments(self.schema)
+            existing_column_collations = parse_column_collations(self.schema)
             existing_autoincrement = parse_autoincrement(self.schema)
             existing_uniques = parse_uniques(self.schema)
         except ParseError as ex:
@@ -2907,6 +2972,12 @@ class Table(Queryable):
             owner = resolve_casing(column, existing_columns)
             if owner not in drop:
                 create_table_column_comments[rename.get(owner) or owner] = comments
+
+        create_table_column_collations: dict[str, str] = {}
+        for column, collation in existing_column_collations.items():
+            owner = resolve_casing(column, existing_columns)
+            if owner not in drop:
+                create_table_column_collations[rename.get(owner) or owner] = collation
 
         create_table_foreign_keys: list[ForeignKeyIndicator] = []
 
@@ -3047,10 +3118,10 @@ class Table(Queryable):
             for key, value in not_null.items():
                 # Column may have been renamed
                 key = rename.get(key) or key
-                if value is False and key in create_table_not_null:
-                    create_table_not_null.remove(key)
-                else:
+                if value:
                     create_table_not_null.add(key)
+                else:
+                    create_table_not_null.discard(key)
         elif isinstance(not_null, set):
             create_table_not_null.update((rename.get(k) or k) for k in not_null)
         elif not not_null:
@@ -3073,8 +3144,7 @@ class Table(Queryable):
         if column_order is not None:
             column_order = [rename.get(col) or col for col in column_order]
 
-        sqls = []
-        sqls.append(
+        create_and_copy = [
             self.db.create_table_sql(
                 new_table_name,
                 dict(new_column_pairs),
@@ -3088,8 +3158,9 @@ class Table(Queryable):
                 _column_comments=create_table_column_comments,
                 _autoincrement=create_table_autoincrement,
                 _uniques=create_table_uniques,
+                _column_collations=create_table_column_collations,
             ).strip()
-        )
+        ]
 
         # Columns being changed from TEXT to a numeric type: coerce empty strings to NULL
         _numeric_sql_types = {"INTEGER", "REAL", "FLOAT", "NUMERIC"}
@@ -3126,11 +3197,11 @@ class Table(Queryable):
             old_cols=", ".join(_copy_expr(col) for col in old_cols),
             new_cols=", ".join(quote_identifier(col) for col in new_cols),
         )
-        sqls.append(copy_sql)
+        create_and_copy.append(copy_sql)
         # Capture indexes before the old table is changed. Simple indexes that
         # reference renamed columns are recreated from structured PRAGMA
         # metadata instead of editing their stored CREATE INDEX SQL.
-        index_drop_sqls = []
+        sqls = []
         index_create_sqls = []
         xindexes_by_name = {index.name: index for index in self.xindexes}
         for index in self.indexes:
@@ -3195,15 +3266,9 @@ class Table(Queryable):
                     table_name=quote_identifier(self.name),
                     columns=", ".join(columns_sql),
                 )
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
-            elif keep_table:
-                index_drop_sqls.append(
-                    f"DROP INDEX IF EXISTS {quote_identifier(index.name)};"
-                )
+            if renamed_index_column is not None or keep_table:
+                sqls.append(f"DROP INDEX IF EXISTS {quote_identifier(index.name)};")
             index_create_sqls.append(index_sql)
-        sqls.extend(index_drop_sqls)
         # Drop (or keep) the old table, then rename the new one into place.
         # Since SQLite 3.25 ALTER TABLE ... RENAME TO rewrites references to
         # the renamed table in every view definition, which fails if a view
@@ -3251,7 +3316,7 @@ class Table(Queryable):
             )
         # Re-add existing indexes
         sqls.extend(index_create_sqls)
-        return sqls
+        return new_table_name, create_and_copy, sqls
 
     def extract(
         self,
@@ -3259,6 +3324,8 @@ class Table(Queryable):
         table: str | None = None,
         fk_column: str | None = None,
         rename: dict[str, str] | None = None,
+        *,
+        before_swap: Callable[[str, str], None] | None = None,
     ) -> "Table":
         """
         Extract specified columns into a separate table.
@@ -3269,6 +3336,7 @@ class Table(Queryable):
         :param table: Name of table in which the new records should be created
         :param fk_column: Name of the foreign key column to populate in the original table
         :param rename: Dictionary of columns that should be renamed when populating the new table
+        :param before_swap: Called with the original and replacement table names once the lookup table is ready. Raise to roll back the extraction.
         """
         rename = rename or {}
         if isinstance(columns, str):
@@ -3283,6 +3351,9 @@ class Table(Queryable):
             table = table or "_".join(columns)
             lookup_table = self.db.table(table)
             fk_column = fk_column or f"{table}_id"
+            retained_columns = self.columns_dict.keys() - set(columns)
+            if resolve_casing(fk_column, retained_columns) in retained_columns:
+                raise AlterError(f"Column {fk_column} already exists in {self.name}")
             magic_lookup_column = f"{fk_column}_{os.urandom(6).hex()}"
 
             # Populate the lookup table with all of the extracted unique values
@@ -3375,15 +3446,15 @@ class Table(Queryable):
                 else:
                     column_order.append(c.name)
 
-            # Drop the unnecessary columns and rename lookup column
+            # Add the foreign key in the same transform so before_swap sees
+            # the final replacement and we only copy the source table once.
             self.transform(
                 drop=set(columns),
                 rename={magic_lookup_column: fk_column},
                 column_order=column_order,
+                add_foreign_keys=[(magic_lookup_column, table, "id")],
+                before_swap=before_swap,
             )
-
-            # And add the foreign key constraint
-            self.add_foreign_key(fk_column, table, "id")
         return self
 
     def create_index(
@@ -3770,6 +3841,9 @@ class Table(Queryable):
         :param tokenize: Custom SQLite tokenizer to use, for example ``"porter"`` to enable Porter stemming.
         :param replace: Should any existing FTS index for this table be replaced by the new one?
         """
+        # columns is used several times below, so a one-shot iterator
+        # would be exhausted after the CREATE VIRTUAL TABLE statement
+        columns = list(columns)
         create_fts_sql = (
             textwrap.dedent("""
             CREATE VIRTUAL TABLE {table_fts} USING {fts_version} (
@@ -3794,10 +3868,18 @@ class Table(Queryable):
             fts_schema = self.db[f"{self.name}_fts"].schema
             if fts_schema != create_fts_sql:
                 should_recreate = True
-            expected_triggers = {self.name + suffix for suffix in ("_ai", "_ad", "_au")}
+            trigger_suffixes = ["_ai", "_ad", "_au"]
+            if fts_version.upper() == "FTS4":
+                trigger_suffixes.append("_bu")
+            expected_triggers = {self.name + suffix for suffix in trigger_suffixes}
+            known_triggers = {
+                self.name + suffix for suffix in ("_ai", "_ad", "_au", "_bu")
+            }
             existing_triggers = {t.name for t in self.triggers}
             has_triggers = existing_triggers.issuperset(expected_triggers)
-            if has_triggers != create_triggers:
+            if (create_triggers and not has_triggers) or (
+                not create_triggers and bool(existing_triggers & known_triggers)
+            ):
                 should_recreate = True
             if not should_recreate:
                 # Table with correct configuration already exists
@@ -3815,31 +3897,62 @@ class Table(Queryable):
             columns_quoted = ", ".join(quote_identifier(c) for c in columns)
             table = quote_identifier(self.name)
             table_fts = quote_identifier(self.name + "_fts")
-            triggers = (
-                textwrap.dedent("""
-                CREATE TRIGGER {table_ai} AFTER INSERT ON {table} BEGIN
-                  INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
-                END;
-                CREATE TRIGGER {table_ad} AFTER DELETE ON {table} BEGIN
-                  INSERT INTO {table_fts} ({table_fts}, rowid, {columns}) VALUES('delete', old.rowid, {old_cols});
-                END;
-                CREATE TRIGGER {table_au} AFTER UPDATE ON {table} BEGIN
-                  INSERT INTO {table_fts} ({table_fts}, rowid, {columns}) VALUES('delete', old.rowid, {old_cols});
-                  INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
-                END;
-            """)
-                .strip()
-                .format(
-                    table=table,
-                    table_fts=table_fts,
-                    table_ai=quote_identifier(self.name + "_ai"),
-                    table_ad=quote_identifier(self.name + "_ad"),
-                    table_au=quote_identifier(self.name + "_au"),
-                    columns=columns_quoted,
-                    old_cols=old_cols,
-                    new_cols=new_cols,
+            if fts_version.upper() == "FTS4":
+                # FTS4 reads old values from the content table while deleting
+                # index entries, so this must run before the content changes.
+                triggers = (
+                    textwrap.dedent("""
+                    CREATE TRIGGER {table_ai} AFTER INSERT ON {table} BEGIN
+                      INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
+                    END;
+                    CREATE TRIGGER {table_ad} BEFORE DELETE ON {table} BEGIN
+                      DELETE FROM {table_fts} WHERE rowid = old.rowid;
+                    END;
+                    CREATE TRIGGER {table_bu} BEFORE UPDATE ON {table} BEGIN
+                      DELETE FROM {table_fts} WHERE rowid = old.rowid;
+                    END;
+                    CREATE TRIGGER {table_au} AFTER UPDATE ON {table} BEGIN
+                      INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
+                    END;
+                """)
+                    .strip()
+                    .format(
+                        table=table,
+                        table_fts=table_fts,
+                        table_ai=quote_identifier(self.name + "_ai"),
+                        table_ad=quote_identifier(self.name + "_ad"),
+                        table_bu=quote_identifier(self.name + "_bu"),
+                        table_au=quote_identifier(self.name + "_au"),
+                        columns=columns_quoted,
+                        new_cols=new_cols,
+                    )
                 )
-            )
+            else:
+                triggers = (
+                    textwrap.dedent("""
+                    CREATE TRIGGER {table_ai} AFTER INSERT ON {table} BEGIN
+                      INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
+                    END;
+                    CREATE TRIGGER {table_ad} AFTER DELETE ON {table} BEGIN
+                      INSERT INTO {table_fts} ({table_fts}, rowid, {columns}) VALUES('delete', old.rowid, {old_cols});
+                    END;
+                    CREATE TRIGGER {table_au} AFTER UPDATE ON {table} BEGIN
+                      INSERT INTO {table_fts} ({table_fts}, rowid, {columns}) VALUES('delete', old.rowid, {old_cols});
+                      INSERT INTO {table_fts} (rowid, {columns}) VALUES (new.rowid, {new_cols});
+                    END;
+                """)
+                    .strip()
+                    .format(
+                        table=table,
+                        table_fts=table_fts,
+                        table_ai=quote_identifier(self.name + "_ai"),
+                        table_ad=quote_identifier(self.name + "_ad"),
+                        table_au=quote_identifier(self.name + "_au"),
+                        columns=columns_quoted,
+                        old_cols=old_cols,
+                        new_cols=new_cols,
+                    )
+                )
             self.db.executescript(triggers)
         return self
 
@@ -3869,16 +3982,30 @@ class Table(Queryable):
     def disable_fts(self) -> "Table":
         "Remove any full-text search index and related triggers configured for this table."
         fts_table = self.detect_fts()
-        if fts_table:
-            self.db[fts_table].drop()
+        if fts_table is None:
+            return self
+        self.db[fts_table].drop()
         # Now delete the triggers that related to that table
         sql = textwrap.dedent("""
             SELECT name FROM sqlite_master
                 WHERE type = 'trigger'
-                AND (sql LIKE '% INSERT INTO [{}]%' OR sql LIKE '% INSERT INTO "{}"%')
-        """).strip().format(fts_table, fts_table)
+                AND (
+                    instr(lower(sql), lower(:insert_quoted)) > 0
+                    OR instr(lower(sql), lower(:insert_bracket)) > 0
+                    OR instr(lower(sql), lower(:delete_quoted)) > 0
+                    OR instr(lower(sql), lower(:delete_bracket)) > 0
+                )
+        """).strip()
+        quoted = quote_identifier(fts_table)
+        bracketed = f"[{fts_table}]"
+        patterns = {
+            "insert_quoted": f" INSERT INTO {quoted}",
+            "insert_bracket": f" INSERT INTO {bracketed}",
+            "delete_quoted": f" DELETE FROM {quoted}",
+            "delete_bracket": f" DELETE FROM {bracketed}",
+        }
         trigger_names = []
-        for row in self.db.execute(sql).fetchall():
+        for row in self.db.execute(sql, patterns).fetchall():
             trigger_names.append(row[0])
         with self.db.atomic():
             for trigger_name in trigger_names:
@@ -3907,17 +4034,26 @@ class Table(Queryable):
             SELECT name FROM sqlite_master
                 WHERE rootpage = 0
                 AND (
-                    sql LIKE :like
-                    OR sql LIKE :like2
+                    sql LIKE :like ESCAPE '\\'
+                    OR (
+                        sql LIKE :like2 ESCAPE '\\'
+                        AND sql NOT LIKE :not_like2 ESCAPE '\\'
+                    )
                     OR (
                         tbl_name = :table
                         AND sql LIKE '%VIRTUAL TABLE%USING FTS%'
                     )
                 )
         """).strip()
+        escaped_name = (
+            self.name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        # A quote followed by another quote is escaped, not the end of the name.
+        quoted_name = quote_identifier(escaped_name)
         args = {
-            "like": f"%VIRTUAL TABLE%USING FTS%content=[{self.name}]%",
-            "like2": f'%VIRTUAL TABLE%USING FTS%content="{self.name}"%',
+            "like": f"%VIRTUAL TABLE%USING FTS%content=[{escaped_name}]%",
+            "like2": f"%VIRTUAL TABLE%USING FTS%content={quoted_name}%",
+            "not_like2": f'%VIRTUAL TABLE%USING FTS%content={quoted_name}"%',
             "table": self.name,
         }
         rows = self.db.execute(sql, args).fetchall()
@@ -3960,6 +4096,7 @@ class Table(Queryable):
         original_quoted = quote_identifier(original)
         columns_sql = "*"
         columns_with_prefix_sql = f"{original_quoted}.*"
+        columns = list(columns) if columns is not None else None
         if columns:
             columns_sql = ",\n        ".join(quote_identifier(c) for c in columns)
             columns_with_prefix_sql = ",\n    ".join(
@@ -3992,6 +4129,14 @@ class Table(Queryable):
         """).strip()
         if virtual_table_using == "FTS5":
             rank_implementation = f"{fts_table_quoted}.rank"
+            if (
+                not order_by
+                and sqlite3.sqlite_version_info < (3, 30, 0)
+                and not fts_table.isidentifier()
+            ):
+                # Older FTS5 builds its ORDER BY rank query with an unquoted
+                # table name. Unary + lets SQLite sort the same ranks instead.
+                order_by = f"+{rank_implementation}"
         else:
             self.db.register_fts4_bm25()
             rank_implementation = f"rank_bm25(matchinfo({fts_table_quoted}, 'pcnalx'))"
@@ -4235,7 +4380,10 @@ class Table(Queryable):
             fn_name = getattr(fn, "__name__", "fn")
             if fn_name == "<lambda>":
                 fn_name = f"lambda_{abs(hash(fn))}"
-            self.db.register_function(convert_value, name=fn_name)
+            # replace=True: a previous .convert() may have registered a
+            # different callable under the same name, e.g. two bound methods
+            # called "get" or two functools.partial objects
+            self.db.register_function(convert_value, name=fn_name, replace=True)
             sql = "update {} set {sets}{where};".format(
                 quote_identifier(self.name),
                 sets=", ".join(
@@ -4302,6 +4450,14 @@ class Table(Queryable):
                 self.transform(drop=(column,))
         return self
 
+    def _not_null_columns_without_default(self) -> list[str]:
+        "Columns an INSERT must supply a value for, used by upsert - see #878"
+        return [
+            col.name
+            for col in self.columns
+            if col.notnull and col.default_value is None
+        ]
+
     def build_insert_queries_and_params(
         self,
         extracts,
@@ -4317,6 +4473,7 @@ class Table(Queryable):
         replace,
         ignore,
         list_mode=False,
+        required_columns=None,
     ):
         """
         Given a list ``chunk`` of records that should be written to *this* table,
@@ -4351,13 +4508,22 @@ class Table(Queryable):
         values = []
 
         if list_mode:
-            # In list mode, records are already lists of values
-            num_columns = len(all_columns)
+            # In list mode, records are already lists of values. A hash_id
+            # column is first in all_columns but is not part of the records.
+            record_columns = all_columns[1:] if hash_id else all_columns
+            num_columns = len(record_columns)
             has_extracts = bool(extracts)
             for record in chunk:
                 # Pad short records with None, truncate long ones
-                record_len = len(record)
-                if record_len < num_columns:
+                if hash_id:
+                    record = list(record[:num_columns])
+                    record += [None] * (num_columns - len(record))
+                    record.insert(
+                        0,
+                        hash_record(dict(zip(record_columns, record)), hash_id_columns),
+                    )
+                    record_values = [jsonify_if_needed(v) for v in record]
+                elif (record_len := len(record)) < num_columns:
                     record_values = [jsonify_if_needed(v) for v in record] + [None] * (
                         num_columns - record_len
                     )
@@ -4440,40 +4606,104 @@ class Table(Queryable):
                         ", ".join(pk_cols),
                     )
                 )
-        non_pk_cols = [c for c in all_columns if c not in pk_cols]
         conflict_sql = ", ".join(quote_identifier(c) for c in pk_cols)
 
-        if self.db.supports_on_conflict and not self.db.use_old_upsert:
-            if non_pk_cols:
-                # DO UPDATE
-                assignments = []
-                for c in non_pk_cols:
-                    c_quoted = quote_identifier(c)
-                    if c in conversions:
-                        assignments.append(
-                            f"{c_quoted} = {conversions[c].replace('?', f'excluded.{c_quoted}')}"
-                        )
-                    else:
-                        assignments.append(f"{c_quoted} = excluded.{c_quoted}")
-                do_clause = "DO UPDATE SET " + ", ".join(assignments)
-            else:
-                # All columns are in the PK – nothing to update.
-                do_clause = "DO NOTHING"
-
-            sql = (
-                f"INSERT INTO {quote_identifier(self.name)} ({columns_sql}) "
-                f"VALUES {row_placeholders_sql} "
-                f"ON CONFLICT({conflict_sql}) {do_clause}"
+        # A record should only update the columns it supplied, not every
+        # column seen in the batch (#873). Split the chunk into consecutive
+        # runs of records that supply the same columns - consecutive so that
+        # records are still applied in their original order.
+        runs: list[tuple[list[str], list[list[Any]]]] = []
+        previous_indexes = None
+        for record, record_values in zip(chunk, values):
+            indexes = tuple(
+                i
+                for i, c in enumerate(all_columns)
+                if list_mode or c in record or c == hash_id
             )
-            return [(sql, flat_params)]
+            run_values = [record_values[i] for i in indexes]
+            if runs and indexes == previous_indexes:
+                runs[-1][1].append(run_values)
+            else:
+                runs.append(([all_columns[i] for i in indexes], [run_values]))
+            previous_indexes = indexes
+
+        if self.db.supports_on_conflict and not self.db.use_old_upsert:
+            # SQLite checks NOT NULL on the row to be inserted before ON
+            # CONFLICT kicks in, so a partial upsert of an existing row fails
+            # if it omits a NOT NULL column that has no default. Fill those
+            # columns from the existing row - for a new row the subquery
+            # returns NULL and the constraint still fails, as it should.
+            # https://github.com/simonw/sqlite-utils/issues/878
+            # insert_all() looks these up once and passes them in, to avoid
+            # repeating the schema query for every chunk
+            if required_columns is None:
+                required_columns = self._not_null_columns_without_default()
+            pk_where_sql = " AND ".join(
+                f"{quote_identifier(c)} = {conversions.get(c, '?')}" for c in pk_cols
+            )
+            queries_and_params = []
+            for run_columns, run_rows in runs:
+                non_pk_cols = [c for c in run_columns if c not in pk_cols]
+                if non_pk_cols:
+                    # DO UPDATE
+                    assignments = []
+                    for c in non_pk_cols:
+                        c_quoted = quote_identifier(c)
+                        assignments.append(f"{c_quoted} = excluded.{c_quoted}")
+                    do_clause = "DO UPDATE SET " + ", ".join(assignments)
+                else:
+                    # All columns are in the PK – nothing to update.
+                    do_clause = "DO NOTHING"
+
+                columns_sql = ", ".join(quote_identifier(c) for c in run_columns)
+                placeholder_expr = ", ".join(
+                    conversions.get(c, "?") for c in run_columns
+                )
+                provided = {fold_identifier_case(c) for c in run_columns}
+                fill_cols = [
+                    c
+                    for c in required_columns
+                    if fold_identifier_case(c) not in provided
+                ]
+                if fill_cols:
+                    columns_sql += ", " + ", ".join(
+                        quote_identifier(c) for c in fill_cols
+                    )
+                    placeholder_expr += ", " + ", ".join(
+                        f"(SELECT {quote_identifier(c)} FROM "
+                        f"{quote_identifier(self.name)} WHERE {pk_where_sql})"
+                        for c in fill_cols
+                    )
+                    # Each subquery needs this row's primary key values
+                    run_pk_indexes = [run_columns.index(c) for c in pk_cols]
+                    run_rows = [
+                        row + [row[i] for i in run_pk_indexes] * len(fill_cols)
+                        for row in run_rows
+                    ]
+                row_placeholders_sql = ", ".join(
+                    f"({placeholder_expr})" for _ in run_rows
+                )
+                sql = (
+                    f"INSERT INTO {quote_identifier(self.name)} ({columns_sql}) "
+                    f"VALUES {row_placeholders_sql} "
+                    f"ON CONFLICT({conflict_sql}) {do_clause}"
+                )
+                queries_and_params.append(
+                    (sql, list(itertools.chain.from_iterable(run_rows)))
+                )
+            return queries_and_params
 
         # At this point we need compatibility UPSERT for SQLite < 3.24.0
         # (INSERT OR IGNORE + second UPDATE stage)
         queries_and_params = []
         pks = pk_cols
         self.last_pk = None
-        for record_values in values:
-            record = dict(zip(all_columns, record_values))
+        records = [
+            dict(zip(run_columns, row))
+            for run_columns, run_rows in runs
+            for row in run_rows
+        ]
+        for record in records:
             placeholders = list(pks)
             # Need to populate not-null columns too, or INSERT OR IGNORE ignores
             # them since it ignores the resulting integrity errors
@@ -4490,7 +4720,7 @@ class Table(Queryable):
                 (sql, [record[col] for col in pks] + ["" for _ in (not_null or [])])
             )
             # UPDATE "book" SET "name" = 'Programming' WHERE "id" = 1001;
-            set_cols = [col for col in all_columns if col not in pks]
+            set_cols = [col for col in record if col not in pks]
             if set_cols:
                 sql2 = "UPDATE {} SET {pairs} WHERE {wheres}".format(
                     quote_identifier(self.name),
@@ -4533,6 +4763,7 @@ class Table(Queryable):
         replace,
         ignore,
         list_mode=False,
+        required_columns=None,
     ) -> sqlite3.Cursor | None:
         queries_and_params = self.build_insert_queries_and_params(
             extracts,
@@ -4548,6 +4779,7 @@ class Table(Queryable):
             replace,
             ignore,
             list_mode,
+            required_columns,
         )
         result = None
         with self.db.atomic():
@@ -4578,6 +4810,7 @@ class Table(Queryable):
                             replace,
                             ignore,
                             list_mode,
+                            required_columns,
                         )
 
                         result = self.insert_chunk(
@@ -4595,6 +4828,7 @@ class Table(Queryable):
                             replace,
                             ignore,
                             list_mode,
+                            required_columns,
                         )
 
                     else:
@@ -4714,6 +4948,8 @@ class Table(Queryable):
         columns = self.value_or_default("columns", columns)
         strict = self.value_or_default("strict", strict)
 
+        if isinstance(hash_id_columns, Iterator):
+            hash_id_columns = tuple(hash_id_columns)
         if hash_id_columns and hash_id is None:
             hash_id = "id"
 
@@ -4779,6 +5015,8 @@ class Table(Queryable):
         try:
             first_record = next(records_iter)
         except StopIteration:
+            if truncate:
+                return self.delete_where()
             return self  # It was an empty list
 
         # Check if this is list mode or dict mode
@@ -4789,13 +5027,15 @@ class Table(Queryable):
                 raise ValueError(
                     "When using list-based iteration, the first yielded value must be a list of column name strings"
                 )
-            column_names = cast(list[str], list(first_record))
+            column_names = list(first_record)
             all_columns = column_names
             num_columns = len(column_names)
             # Get the actual first data record
             try:
                 first_record = next(records_iter)
             except StopIteration:
+                if truncate:
+                    return self.delete_where()
                 return self  # Only headers, no data
             if not isinstance(first_record, (list, tuple)):
                 raise ValueError(  # noqa: TRY004
@@ -4824,6 +5064,7 @@ class Table(Queryable):
             with self.db.atomic():
                 self.db.execute(f"DELETE FROM {quote_identifier(self.name)};")
         result = None
+        required_columns: list[str] | None = None
         for chunk in chunks(itertools.chain([first_record], records_iter), batch_size):
             chunk = list(chunk)
             num_records_processed += len(chunk)
@@ -4887,6 +5128,16 @@ class Table(Queryable):
 
             first = False
 
+            if (
+                upsert
+                and required_columns is None
+                and self.db.supports_on_conflict
+                and not self.db.use_old_upsert
+            ):
+                # Looked up once here, after the table is known to exist,
+                # rather than once for every chunk
+                required_columns = self._not_null_columns_without_default()
+
             result = self.insert_chunk(
                 alter,
                 extracts,
@@ -4902,6 +5153,7 @@ class Table(Queryable):
                 replace,
                 ignore,
                 list_mode,
+                required_columns,
             )
 
         # If we only handled a single row populate self.last_pk
@@ -4915,9 +5167,13 @@ class Table(Queryable):
                     # row when we can identify it from the record's primary key
                     # values, rather than leaving them stale or unset.
                     if list_mode:
-                        first_record_dict = dict(
-                            zip(column_names, cast(Sequence[Any], first_record))
-                        )
+                        values = cast(Sequence[Any], first_record)
+                        if hash_id:
+                            # Pad a short record with None, as when it was inserted
+                            padded = list(values)
+                            padded += [None] * (len(column_names) - len(padded))
+                            values = padded
+                        first_record_dict = dict(zip(column_names, values))
                     else:
                         first_record_dict = cast(dict[str, Any], first_record)
                     if hash_id:
@@ -4995,8 +5251,12 @@ class Table(Queryable):
                     # In list mode, look up pk value by column index
                     first_record_list = cast(Sequence[Any], first_record)
                     if hash_id:
-                        # hash_id not supported in list mode for last_pk
-                        pass
+                        # Pad a short record with None, as when it was inserted
+                        values = list(first_record_list)
+                        values += [None] * (len(column_names) - len(values))
+                        self.last_pk = hash_record(
+                            dict(zip(column_names, values)), hash_id_columns
+                        )
                     elif isinstance(pk, str):
                         pk_index = column_names.index(resolve_casing(pk, column_names))
                         self.last_pk = first_record_list[pk_index]
@@ -5323,7 +5583,11 @@ class Table(Queryable):
             total_rows = db[table].count
 
         def truncate(value):
-            if value_truncate is None or isinstance(value, (float, int)):
+            if (
+                value_truncate is None
+                or value is None
+                or isinstance(value, (float, int))
+            ):
                 return value
             value = str(value)
             if len(value) > value_truncate:
@@ -5343,7 +5607,23 @@ class Table(Queryable):
         ).fetchone()[0]
         most_common_results = None
         least_common_results = None
-        if num_distinct == 1:
+
+        def sort_key(pair):
+            # Break ties on count using SQLite's ordering of types - null,
+            # then numbers, then text, then blobs - so that values of
+            # different types never need to be compared with each other
+            value, count = pair
+            if value is None:
+                return (count, 0)
+            if isinstance(value, (int, float)):
+                return (count, 1, value)
+            if isinstance(value, str):
+                return (count, 2, value)
+            return (count, 3, value)
+
+        # count(distinct) does not count null, but group by gives it a group
+        num_groups = num_distinct + (1 if num_null else 0)
+        if num_distinct == 1 and num_null == 0:
             value = db.execute(
                 f"select {column_quoted} from {table_quoted} limit 1"
             ).fetchone()[0]
@@ -5363,9 +5643,9 @@ class Table(Queryable):
                             f"limit {common_limit}"
                         ).fetchall()
                     ]
-                    most_common_results.sort(key=lambda p: (p[1], p[0]), reverse=True)
+                    most_common_results.sort(key=sort_key, reverse=True)
             if least_common:
-                if num_distinct <= common_limit:
+                if num_groups <= common_limit:
                     # No need to run the query if it will just return the results in reverse order
                     least_common_results = None
                 else:
@@ -5378,7 +5658,7 @@ class Table(Queryable):
                             f"limit {common_limit}"
                         ).fetchall()
                     ]
-                    least_common_results.sort(key=lambda p: (p[1], p[0]))
+                    least_common_results.sort(key=sort_key)
         return ColumnDetails(
             self.name,
             column,
@@ -5501,6 +5781,9 @@ class View(Queryable):
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
+    if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
+        # sqlite3 would otherwise store the raw buffer as a BLOB
+        return cast(Any, value).item()
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, default=repr, ensure_ascii=False)
     elif isinstance(value, (datetime.time, datetime.date, datetime.datetime)):

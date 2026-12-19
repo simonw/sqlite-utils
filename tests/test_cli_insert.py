@@ -235,6 +235,21 @@ def test_insert_csv_tsv(content, options, db_path, tmpdir):
     assert [{"foo": "1", "bar": "2", "baz": "cat,dog"}] == list(db.table("data").rows)
 
 
+@pytest.mark.parametrize("fmt_opt", (["--csv"], ["--tsv"]))
+def test_insert_csv_tsv_preserves_carriage_returns_in_quoted_fields(fmt_opt, db_path):
+    delimiter = "\t" if "--tsv" in fmt_opt else ","
+    content = f'id{delimiter}v\r\n1{delimiter}"line1\r\nline2"\r\n'
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", "-"] + fmt_opt + ["--no-detect-types"],
+        catch_exceptions=False,
+        input=content.encode("utf-8"),
+    )
+    assert result.exit_code == 0
+    db = Database(db_path)
+    assert list(db.table("data").rows) == [{"id": "1", "v": "line1\r\nline2"}]
+
+
 @pytest.mark.parametrize("empty_null", (True, False))
 def test_insert_csv_empty_null(db_path, empty_null):
     options = ["--csv", "--no-detect-types"]
@@ -276,6 +291,51 @@ def test_insert_stop_after(tmpdir, input, args):
     assert [{"name": "One"}, {"name": "Two"}] == list(
         Database(db_path).query("select * from rows")
     )
+
+
+@pytest.mark.parametrize("command", ["insert", "upsert"])
+def test_insert_stop_after_zero(tmpdir, command):
+    # An explicit --stop-after 0 means "insert nothing", not "no limit"
+    # (omitting the flag already means unlimited).
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [command, db_path, "rows", "-", "--stop-after", "0", "--pk", "id"],
+        input=json.dumps(
+            [
+                {"id": 1, "name": "One"},
+                {"id": 2, "name": "Two"},
+                {"id": 3, "name": "Three"},
+            ]
+        ),
+    )
+    assert result.exit_code == 0
+    db = Database(db_path)
+    assert not db["rows"].exists() or db["rows"].count == 0
+
+
+def test_insert_stop_after_zero_text_convert(tmpdir):
+    # --text --convert with --stop-after 0 inserts nothing (the convert
+    # function is not called) instead of crashing on the empty stream.
+    db_path = str(tmpdir / "data.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert",
+            db_path,
+            "text",
+            "-",
+            "--text",
+            "--convert",
+            '{"text": text.upper()}',
+            "--stop-after",
+            "0",
+        ],
+        input="hello",
+    )
+    assert result.exit_code == 0, result.output
+    db = Database(db_path)
+    assert not db["text"].exists() or db["text"].count == 0
 
 
 @pytest.mark.parametrize(
@@ -352,6 +412,71 @@ def test_insert_truncate(db_path):
         {"foo": "bam", "n": 3},
         {"foo": "bat", "n": 4},
     ] == list(db.query("select foo, n from from_json_nl"))
+
+
+@pytest.mark.parametrize(
+    "input, options",
+    (("[]", []), ("id,name\n", ["--csv"]), ("id\tname\n", ["--tsv"]), ("", ["--nl"])),
+)
+def test_insert_truncate_empty(tmp_path, input, options):
+    db_path = str(tmp_path / "items.db")
+    db = Database(db_path)
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+    table.create_index(["name"])
+    schema, indexes = table.schema, table.indexes
+    db.close()
+
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "items", "-", "--truncate"] + options, input=input
+    )
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as reopened:
+        assert list(reopened.table("items").rows) == []
+        assert reopened.table("items").schema == schema
+        assert reopened.table("items").indexes == indexes
+
+
+@pytest.mark.parametrize(
+    "payload,options",
+    (
+        ('""', []),
+        ('""', ["--flatten"]),
+        ('"not a row"', []),
+        ("null", []),
+        ("false", []),
+        ("42", []),
+    ),
+)
+def test_insert_truncate_rejects_scalar_json(db_path, payload, options):
+    with Database(db_path) as db:
+        table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+        table.create_index(["name"])
+        schema, indexes = table.schema, table.indexes
+    args = ["insert", db_path, "items", "-", "--truncate"] + options
+    runner = CliRunner()
+    result = runner.invoke(cli.cli, args, input=payload)
+    assert result.exit_code == 1, result.output
+    assert result.output == "Error: JSON input must be an object or an array\n"
+    with Database(db_path) as db:
+        table = db.table("items")
+        assert list(table.rows) == [{"id": 1, "name": "old"}]
+        assert (table.schema, table.indexes) == (schema, indexes)
+
+    result = runner.invoke(cli.cli, args, input='[{"id": 2, "name": "fresh"}]')
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"id": 2, "name": "fresh"}]
+
+
+def test_insert_array_of_scalars_with_convert(db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "items", "-", "--convert", '{"value": row}'],
+        input="[1, 2]",
+    )
+    assert result.exit_code == 0, result.output
+    with Database(db_path) as db:
+        assert list(db.table("items").rows) == [{"value": 1}, {"value": 2}]
 
 
 def test_insert_alter(db_path, tmpdir):
@@ -581,16 +706,15 @@ def test_insert_streaming_batch_size_1(db_path):
     proc.stdin.write(b'{"name": "Azi"}\n')
     proc.stdin.flush()
 
-    def try_until(expected):
-        tries = 0
+    def try_until(expected, timeout=10):
+        deadline = time.monotonic() + timeout
         while True:
             rows = list(Database(db_path).table("rows").rows)
             if rows == expected:
                 return
-            tries += 1
-            if tries > 10:
+            if time.monotonic() > deadline:
                 assert False, f"Expected {expected}, got {rows}"
-            time.sleep(tries * 0.1)
+            time.sleep(0.01)
 
     try_until([{"name": "Azi"}])
     proc.stdin.write(b'{"name": "Suna"}\n')
@@ -773,14 +897,16 @@ def test_insert_code(tmpdir, code):
     ]
 
 
-def test_insert_code_from_file(tmpdir):
+@pytest.mark.parametrize("command", ("insert", "upsert"))
+@pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
+def test_insert_code_from_file(tmpdir, command, encoding):
     db_path = str(tmpdir / "dogs.db")
     code_path = str(tmpdir / "gen.py")
-    with open(code_path, "w") as fp:
+    with open(code_path, "w", encoding=encoding) as fp:
         fp.write(CODE_ROWS_FUNCTION)
     result = CliRunner().invoke(
         cli.cli,
-        ["insert", db_path, "creatures", "--code", code_path],
+        [command, db_path, "creatures", "--code", code_path, "--pk", "id"],
     )
     assert result.exit_code == 0, result.output
     assert list(Database(db_path).table("creatures").rows) == [

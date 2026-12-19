@@ -13,6 +13,12 @@ case "$version_spec" in
     amalgamation_id="3460000"
     builtin_fallback_urls="https://static.simonwillison.net/static/2026/sqlite-amalgamation-3460000.zip"
     ;;
+  3.25.3)
+    sqlite_version="3.25.3"
+    sqlite_year="2018"
+    amalgamation_id="3250300"
+    builtin_fallback_urls=""
+    ;;
   3.23.1)
     sqlite_version="3.23.1"
     sqlite_year="2018"

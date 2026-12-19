@@ -57,8 +57,11 @@ def test_with_tracer():
                 "SELECT name FROM sqlite_master\n"
                 "    WHERE rootpage = 0\n"
                 "    AND (\n"
-                "        sql LIKE :like\n"
-                "        OR sql LIKE :like2\n"
+                "        sql LIKE :like ESCAPE '\\'\n"
+                "        OR (\n"
+                "            sql LIKE :like2 ESCAPE '\\'\n"
+                "            AND sql NOT LIKE :not_like2 ESCAPE '\\'\n"
+                "        )\n"
                 "        OR (\n"
                 "            tbl_name = :table\n"
                 "            AND sql LIKE '%VIRTUAL TABLE%USING FTS%'\n"
@@ -68,6 +71,7 @@ def test_with_tracer():
             {
                 "like": "%VIRTUAL TABLE%USING FTS%content=[dogs]%",
                 "like2": '%VIRTUAL TABLE%USING FTS%content="dogs"%',
+                "not_like2": '%VIRTUAL TABLE%USING FTS%content="dogs""%',
                 "table": "dogs",
             },
         ),

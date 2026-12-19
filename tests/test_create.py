@@ -1169,6 +1169,31 @@ def test_insert_hash_id_columns(fresh_db, use_table_factory):
     assert dogs.count == 1
 
 
+@pytest.mark.parametrize("option_source", ["insert", "table", "create"])
+def test_hash_id_column_iterator(fresh_db, option_source):
+    columns = iter(["name"])
+    insert_kwargs = {}
+    if option_source == "table":
+        dogs = fresh_db.table("dogs", hash_id_columns=columns)
+    else:
+        dogs = fresh_db.table("dogs")
+        if option_source == "create":
+            dogs.create({"name": str, "age": int}, hash_id_columns=columns)
+        else:
+            insert_kwargs = {"hash_id_columns": columns}
+
+    records = [{"name": "Cleo", "age": 5}, {"name": "Pip", "age": 2}]
+    expected_ids = {hash_record(record, ["name"]) for record in records}
+    dogs.insert_all(records, batch_size=1, **insert_kwargs)
+    assert {row["id"] for row in dogs.rows} == expected_ids
+
+    if option_source != "insert":
+        record = {"name": "Cleo", "age": 6}
+        last_pk = dogs.insert(record, replace=True).last_pk
+        assert last_pk == hash_record(record, ["name"])
+        assert dogs.count == 2
+
+
 def test_vacuum(fresh_db):
     fresh_db.table("data").insert({"foo": "foo", "bar": "bar"})
     fresh_db.vacuum()
@@ -1301,6 +1326,50 @@ def test_insert_all_empty_list(fresh_db):
     assert fresh_db.table("t").count == 1
     fresh_db.table("t").insert_all([], replace=True)
     assert fresh_db.table("t").count == 1
+
+
+@pytest.mark.parametrize("records", ([], iter(()), [["id", "name"]], [("id", "name")]))
+@pytest.mark.parametrize("truncate", (False, True))
+def test_insert_all_empty_truncate(tmp_path, records, truncate):
+    db_path = tmp_path / "items.db"
+    db = Database(db_path)
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+    table.create_index(["name"])
+    schema, indexes = table.schema, table.indexes
+
+    assert table.insert_all(records, truncate=truncate) is table
+    assert table.schema == schema
+    assert table.indexes == indexes
+    db.close()
+    with Database(db_path) as reopened:
+        assert list(reopened["items"].rows) == (
+            [] if truncate else [{"id": 1, "name": "old"}]
+        )
+
+
+@pytest.mark.parametrize("records", ([], iter(()), [["id", "name"]]))
+def test_insert_all_empty_truncate_missing_table(tmp_path, records):
+    db = Database(tmp_path / "items.db")
+    table = db.table("items")
+    assert table.insert_all(records, truncate=True) is table
+    assert not table.exists()
+
+
+@pytest.mark.parametrize(
+    "records, error",
+    (
+        (None, TypeError),
+        ([None], AttributeError),
+        ([[1]], ValueError),
+        ([["id"], None], ValueError),
+    ),
+)
+def test_insert_all_truncate_invalid_input(tmp_path, records, error):
+    db = Database(tmp_path / "items.db")
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+    with pytest.raises(error):
+        table.insert_all(records, truncate=True)
+    assert list(table.rows) == [{"id": 1, "name": "old"}]
 
 
 def test_insert_all_single_column(fresh_db):
@@ -1739,3 +1808,59 @@ def test_chained_create_sets_pks(fresh_db):
         {"id": int, "name": str, "color": str}
     )
     assert table.pks == ["id"]
+
+
+def test_insert_raw_numpy_scalars(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/876
+    np = pytest.importorskip("numpy")
+    row = {
+        "int8": np.int8(-8),
+        "int64": np.int64(5),
+        "uint64": np.uint64(64),
+        "float16": np.float16(16.5),
+        "float32": np.float32(32.5),
+        "float64": np.float64(64.5),
+    }
+    table = fresh_db.table("t")
+    table.insert(row)
+    table.insert_all([row])
+    assert table.columns_dict == {
+        "int8": int,
+        "int64": int,
+        "uint64": int,
+        "float16": float,
+        "float32": float,
+        "float64": float,
+    }
+    expected = {
+        "int8": -8,
+        "int64": 5,
+        "uint64": 64,
+        "float16": 16.5,
+        "float32": 32.5,
+        "float64": 64.5,
+    }
+    assert list(table.rows) == [expected, expected]
+    assert fresh_db.execute(
+        "select typeof(int64), typeof(float32) from t"
+    ).fetchall() == [
+        ("integer", "real"),
+        ("integer", "real"),
+    ]
+
+
+@pytest.mark.parametrize("create_first", (False, True))
+def test_insert_numpy_booleans(fresh_db, create_first):
+    # https://github.com/simonw/sqlite-utils/issues/974
+    np = pytest.importorskip("numpy")
+    table = fresh_db.table("flags")
+    if create_first:
+        table.create({"enabled": bool})
+    table.insert({"enabled": np.bool_(True)})
+    table.insert_all([{"enabled": np.bool_(False)}])
+    assert table.columns_dict == {"enabled": int}
+    # Stored as integers, not as one-byte BLOBs
+    assert fresh_db.execute(
+        "select enabled, typeof(enabled) from flags order by rowid"
+    ).fetchall() == [(1, "integer"), (0, "integer")]
+    assert table.count_where("enabled = 1") == 1
