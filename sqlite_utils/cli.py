@@ -1297,6 +1297,10 @@ def insert_upsert_implementation(
                 reader = itertools.chain([first_row], reader)
             else:
                 headers = first_row
+
+            # Skip completely blank rows, but preserve rows with empty fields.
+            reader = (row for row in reader if row)
+
             if empty_null:
                 docs = (
                     dict(zip(headers, [None if cell == "" else cell for cell in row]))
