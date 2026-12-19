@@ -1133,8 +1133,9 @@ def insert_upsert_implementation(
     functions=None,
     strict=False,
     code=None,
+    dry_run=False,
 ):
-    db = sqlite_utils.Database(path)
+    db = sqlite_utils.Database(memory=True) if dry_run else sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     _maybe_register_functions(db, functions)
@@ -1162,6 +1163,11 @@ def insert_upsert_implementation(
 
         # Apply {"$base64": true, ...} decoding, if needed
         docs = (decode_base64_values(doc) for doc in docs)
+
+        if dry_run:
+            preview = list(itertools.islice(docs, 10))
+            click.echo(json.dumps(preview, indent=2, default=repr, ensure_ascii=False))
+            return
 
         # For bulk_sql= we use cursor.executemany() instead
         if bulk_sql:
@@ -1402,6 +1408,12 @@ def _find_variables(tb, vars):
     default=False,
     help="Truncate table before inserting records, if table already exists",
 )
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Show first 10 rows without modifying the database",
+)
 def insert(
     path,
     table,
@@ -1436,6 +1448,7 @@ def insert(
     default,
     types,
     strict,
+    dry_run,
 ):
     """
     Insert records from FILE into a table, creating the table if it
@@ -1531,6 +1544,7 @@ def insert(
             types=types,
             strict=strict,
             code=code,
+            dry_run=dry_run,
         )
     except UnicodeDecodeError as ex:
         raise click.ClickException(UNICODE_ERROR.format(ex))

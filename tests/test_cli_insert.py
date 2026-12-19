@@ -1018,3 +1018,37 @@ def test_insert_code_file_not_found(tmpdir):
     )
     assert result.exit_code == 1
     assert "File not found: missing.py" in result.output
+
+
+def test_insert_dry_run_preview_does_not_modify_db(tmpdir):
+    db_path = tmpdir / "dry_run.db"
+    runner = CliRunner()
+    rows = [{"id": i, "name": f"item-{i}"} for i in range(15)]
+    result = runner.invoke(
+        cli.cli,
+        ["insert", str(db_path), "items", "-", "--dry-run"],
+        input=json.dumps(rows),
+    )
+    assert result.exit_code == 0, result.output
+    preview = json.loads(result.output)
+    assert len(preview) == 10
+    assert preview[0] == {"id": 0, "name": "item-0"}
+    assert preview[9] == {"id": 9, "name": "item-9"}
+    assert not db_path.exists()
+
+
+def test_insert_dry_run_csv_preserves_existing_db(tmpdir):
+    db_path = tmpdir / "existing.db"
+    from sqlite_utils import Database
+    db = Database(str(db_path))
+    db["items"].insert({"id": 1, "name": "original"})
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.cli,
+        ["insert", str(db_path), "items", "-", "--csv", "--dry-run"],
+        input="id,name\n2,previewed\n",
+    )
+    assert result.exit_code == 0, result.output
+    preview = json.loads(result.output)
+    assert preview == [{"id": "2", "name": "previewed"}]
+    assert list(db["items"].rows) == [{"id": 1, "name": "original"}]
