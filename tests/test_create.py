@@ -180,6 +180,22 @@ def test_create_table_from_example_with_compound_primary_keys(fresh_db):
     assert record == table.get(("staff", 2))
 
 
+def test_create_strict_false_clears_stored_default(fresh_db):
+    """An explicit strict=False must clear a strict default stored earlier."""
+    if not fresh_db.supports_strict:
+        pytest.skip("SQLite does not support STRICT tables")
+    table = fresh_db["t"]
+    table.create({"id": int}, strict=True)
+    assert table.schema.endswith("STRICT")
+
+    table.create({"id": int}, strict=False, replace=True)
+    assert not table.schema.endswith("STRICT")
+
+    # A later create that omits strict keeps the explicit False
+    table.create({"id": int}, replace=True)
+    assert not table.schema.endswith("STRICT")
+
+
 @pytest.mark.parametrize(
     "method_name", ("insert", "upsert", "insert_all", "upsert_all")
 )
