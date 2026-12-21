@@ -15,6 +15,51 @@ def test_insert_m2m_single(fresh_db):
     assert [{"humans_id": 1, "dogs_id": 1}] == list(dogs_humans.rows)
 
 
+def test_insert_m2m_without_pk_creates_id_pk(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id").m2m(
+        "tags", [{"tag": "good"}, {"tag": "fluffy"}]
+    )
+    tags = fresh_db.table("tags")
+    assert tags.pks == ["id"]
+    assert list(tags.rows) == [
+        {"id": 1, "tag": "good"},
+        {"id": 2, "tag": "fluffy"},
+    ]
+    assert list(fresh_db.table("dogs_tags").rows) == [
+        {"tags_id": 1, "dogs_id": 1},
+        {"tags_id": 2, "dogs_id": 1},
+    ]
+
+
+def test_insert_m2m_without_pk_existing_table(fresh_db):
+    fresh_db.table("humans").insert({"id": 1, "name": "Natalie D"}, pk="id")
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id").m2m(
+        "humans", {"id": 2, "name": "Simon W"}
+    )
+    assert list(fresh_db.table("humans").rows) == [
+        {"id": 1, "name": "Natalie D"},
+        {"id": 2, "name": "Simon W"},
+    ]
+    assert list(fresh_db.table("dogs_humans").rows) == [{"humans_id": 2, "dogs_id": 1}]
+
+
+def test_insert_m2m_without_pk_existing_text_pk(fresh_db):
+    fresh_db.execute("pragma foreign_keys=on")
+    fresh_db.table("tags").insert({"slug": "2", "tag": "old"}, pk="slug")
+    fresh_db.table("dogs").insert({"id": 7}, pk="id").m2m(
+        "tags", {"slug": "two", "tag": "new"}
+    )
+    assert list(fresh_db.table("dogs_tags").rows) == [{"dogs_id": 7, "tags_id": "two"}]
+    assert [
+        row["tag"]
+        for row in fresh_db.query(
+            "select tag from tags join dogs_tags on tags.slug = dogs_tags.tags_id"
+        )
+    ] == ["new"]
+
+
 def test_insert_m2m_alter(fresh_db):
     dogs = fresh_db.table("dogs")
     dogs.insert({"id": 1, "name": "Cleo"}, pk="id").m2m(
