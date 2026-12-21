@@ -4367,8 +4367,6 @@ class Table(Queryable):
             if len(columns) != 1:
                 raise ValueError("output= can only be used with a single column")
             output = resolve_casing(output, self.columns_dict)
-            if output not in self.columns_dict:
-                self.add_column(output, output_type or "text")
 
         todo_count = self.count_where(where, where_args) * len(columns)
         with progressbar(length=todo_count, silent=not show_progress) as bar:
@@ -4395,6 +4393,8 @@ class Table(Queryable):
                 where=f" where {where}" if where is not None else "",
             )
             with self.db.atomic():
+                if output is not None and output not in self.columns_dict:
+                    self.add_column(output, output_type or "text")
                 self.db.execute(sql, where_args or [])
                 if drop:
                     self.transform(drop=columns)
@@ -4430,19 +4430,18 @@ class Table(Queryable):
                     pk_to_values[row_pk] = values
                 bar.update(1)
 
-        # Add any new columns
         columns_to_create = types_for_column_types(new_column_types)
-        for column_name, column_type in columns_to_create.items():
-            if column_name not in self.columns_dict:
-                self.add_column(column_name, column_type)
 
-        # Run the updates
+        # Add any new columns and run the updates
         with (
             progressbar(
                 length=self.count, silent=not show_progress, label="2: Updating"
             ) as bar,
             self.db.atomic(),
         ):
+            for column_name, column_type in columns_to_create.items():
+                if column_name not in self.columns_dict:
+                    self.add_column(column_name, column_type)
             for pk, updates in pk_to_values.items():
                 self.update(pk, updates)
                 bar.update(1)
