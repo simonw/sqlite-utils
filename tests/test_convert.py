@@ -1,3 +1,4 @@
+import sqlite3
 import functools
 
 import pytest
@@ -177,3 +178,50 @@ def test_convert_repeated_callables_with_same_name(fresh_db):
         "state": "California!",
         "country": "United States?",
     }
+
+
+@pytest.mark.parametrize("outer_transaction", (False, True))
+def test_convert_failure_does_not_leave_output_column(fresh_db, outer_transaction):
+    table = fresh_db["table"]
+    table.insert_all(
+        [{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id"
+    )
+    before = table.schema
+    with pytest.raises(sqlite3.OperationalError):
+        if outer_transaction:
+            with fresh_db.atomic():
+                table.convert(
+                    "number", int, output="converted", output_type=int, drop=True
+                )
+        else:
+            table.convert("number", int, output="converted", output_type=int, drop=True)
+    assert table.schema == before
+    assert [r["number"] for r in table.rows] == ["12", "invalid"]
+
+
+def test_convert_where_can_filter_on_new_output_column(fresh_db):
+    table = fresh_db["numbers"]
+    table.insert({"number": "12"})
+    table.convert(
+        "number", int, output="converted", output_type=int, where="converted IS NULL"
+    )
+    assert table.get(1) == {"number": "12", "converted": 12}
+
+
+def test_convert_failure_with_where_on_new_output_column_rolls_back(fresh_db):
+    table = fresh_db["table"]
+    table.insert_all(
+        [{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id"
+    )
+    before = table.schema
+    # The conversion itself must fail, not the where= clause
+    with pytest.raises(sqlite3.OperationalError, match="user-defined function"):
+        table.convert(
+            "number",
+            int,
+            output="converted",
+            output_type=int,
+            where="converted IS NULL",
+        )
+    assert table.schema == before
+    assert [r["number"] for r in table.rows] == ["12", "invalid"]
