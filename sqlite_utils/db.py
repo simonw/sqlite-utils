@@ -967,23 +967,22 @@ class Database:
                 cursor = self.conn.execute(sql, parameters)
             else:
                 cursor = self.conn.execute(sql)
+            if (
+                not was_in_transaction
+                and self.conn.in_transaction
+                and cursor.description is None
+                and _first_keyword(sql) not in _TRANSACTION_CONTROL_KEYWORDS
+            ):
+                # The statement opened an implicit transaction - commit it, so
+                # that execute() behaves consistently with the rest of the
+                # library and identically across connection modes
+                self.conn.execute("COMMIT")
         except Exception:
             if not was_in_transaction and self.conn.in_transaction:
-                # The failed statement opened an implicit transaction that
-                # nothing would ever commit - roll it back, otherwise it
-                # would capture every subsequent write
+                # Either the statement or its implicit commit can fail and
+                # leave a transaction that would capture subsequent writes.
                 self.conn.execute("ROLLBACK")
             raise
-        if (
-            not was_in_transaction
-            and self.conn.in_transaction
-            and cursor.description is None
-            and _first_keyword(sql) not in _TRANSACTION_CONTROL_KEYWORDS
-        ):
-            # The statement opened an implicit transaction - commit it, so
-            # that execute() behaves consistently with the rest of the
-            # library and identically across connection modes
-            self.conn.execute("COMMIT")
         return cursor
 
     def executescript(self, sql: str) -> sqlite3.Cursor:
