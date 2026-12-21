@@ -1362,6 +1362,8 @@ With the ``--flatten`` option columns will be created using ``topkey_nextkey`` c
        "labels_service" TEXT
     );
 
+If two fields in the same row produce the same column name, ``--flatten`` reports an error. For example, ``{"user_id": 7, "user": {"id": 42}}`` would produce two ``user_id`` columns. Rename one of the fields or omit ``--flatten`` to keep the nested object as JSON.
+
 .. _cli_insert_csv_tsv:
 
 Inserting CSV or TSV data

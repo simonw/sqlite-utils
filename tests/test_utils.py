@@ -88,6 +88,19 @@ def test_flatten(input, expected):
 
 
 @pytest.mark.parametrize(
+    "row",
+    [
+        {"user_id": 7, "user": {"id": 42}},
+        {"user": {"id": 42}, "user_id": 7},
+        {"user": {"profile_id": 7}, "user_profile": {"id": 42}},
+    ],
+)
+def test_flatten_collision(row):
+    with pytest.raises(ValueError, match="user(_profile)?_id"):
+        utils.flatten(row)
+
+
+@pytest.mark.parametrize(
     "input,expected",
     (
         ([], []),

@@ -248,6 +248,16 @@ def test_memory_no_detect_types(option):
     ]
 
 
+def test_memory_flatten_collision():
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", "select * from stdin", "--flatten"],
+        input='{"user": {"id": 42}, "user_id": 7}',
+    )
+    assert result.exit_code == 1
+    assert result.output == "Error: Duplicate key after flattening: user_id\n"
+
+
 def test_memory_flatten():
     result = CliRunner().invoke(
         cli.cli,
