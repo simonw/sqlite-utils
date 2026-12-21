@@ -54,7 +54,7 @@ from .utils import (
     sqlite3,
 )
 from .utils import (
-    flatten as _flatten,
+    flatten as _flatten_row,
 )
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
@@ -1012,6 +1012,13 @@ def import_options(fn):
     for decorator in reversed(_import_options):
         fn = decorator(fn)
     return fn
+
+
+def _flatten(row):
+    try:
+        return _flatten_row(row)
+    except ValueError as ex:
+        raise click.ClickException(str(ex)) from ex
 
 
 def insert_upsert_options(*, require_pk=False):

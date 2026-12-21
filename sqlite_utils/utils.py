@@ -673,8 +673,14 @@ def flatten(row: dict[str, Any]) -> dict[str, Any]:
     Turn a nested dict e.g. ``{"a": {"b": 1}}`` into a flat dict: ``{"a_b": 1}``
 
     :param row: A Python dictionary, optionally with nested dictionaries
+    :raises ValueError: If two paths in the row produce the same key
     """
-    return dict(_flatten(row))
+    result = {}
+    for key, value in _flatten(row):
+        if key in result:
+            raise ValueError(f"Duplicate key after flattening: {key}")
+        result[key] = value
+    return result
 
 
 def _register_db_for_cleanup(db):

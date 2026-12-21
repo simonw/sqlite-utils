@@ -62,6 +62,18 @@ def test_insert_json_flatten(tmpdir):
     assert list(Database(db_path).query("select * from items")) == [{"nested_data": 4}]
 
 
+def test_insert_flatten_collision(tmp_path):
+    db_path = str(tmp_path / "flat.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "items", "-", "--flatten"],
+        input='{"user_id": 7, "user": {"id": 42}}',
+    )
+    assert result.exit_code == 1
+    assert result.output == "Error: Duplicate key after flattening: user_id\n"
+    assert "items" not in Database(db_path).table_names()
+
+
 def test_insert_json_flatten_nl(tmpdir):
     db_path = str(tmpdir / "flat.db")
     result = CliRunner().invoke(
