@@ -45,6 +45,21 @@ def test_insert_m2m_without_pk_existing_table(fresh_db):
     assert list(fresh_db.table("dogs_humans").rows) == [{"humans_id": 2, "dogs_id": 1}]
 
 
+def test_insert_m2m_without_pk_existing_text_pk(fresh_db):
+    fresh_db.execute("pragma foreign_keys=on")
+    fresh_db.table("tags").insert({"slug": "2", "tag": "old"}, pk="slug")
+    fresh_db.table("dogs").insert({"id": 7}, pk="id").m2m(
+        "tags", {"slug": "two", "tag": "new"}
+    )
+    assert list(fresh_db.table("dogs_tags").rows) == [{"dogs_id": 7, "tags_id": "two"}]
+    assert [
+        row["tag"]
+        for row in fresh_db.query(
+            "select tag from tags join dogs_tags on tags.slug = dogs_tags.tags_id"
+        )
+    ] == ["new"]
+
+
 def test_insert_m2m_alter(fresh_db):
     dogs = fresh_db.table("dogs")
     dogs.insert({"id": 1, "name": "Cleo"}, pk="id").m2m(

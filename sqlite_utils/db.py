@@ -5500,9 +5500,17 @@ class Table(Queryable):
         """
         if isinstance(other_table, str):
             if pk is DEFAULT:
-                # Like .lookup(), give a newly created table an integer "id"
-                # primary key, so the m2m table has something to reference
-                pk = None if self.db.table(other_table).exists() else "id"
+                existing = self.db.table(other_table)
+                if existing.exists():
+                    # Use the existing table's declared primary key, so that
+                    # last_pk is that key's value rather than the new rowid
+                    pks = [] if existing.use_rowid else existing.pks
+                    pk = pks[0] if len(pks) == 1 else (tuple(pks) or None)
+                else:
+                    # Like .lookup(), give a newly created table an integer
+                    # "id" primary key, so the m2m table has something to
+                    # reference
+                    pk = "id"
             other_table = self.db.table(other_table, pk=pk)
         our_id = self.last_pk
         if lookup is not None:
