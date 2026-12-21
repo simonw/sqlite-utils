@@ -5804,7 +5804,7 @@ def resolve_extracts(
     return extracts
 
 
-HEX_INTEGER_RE = re.compile(r"^0[xX][0-9a-fA-F]{1,16}$")
+HEX_INTEGER_RE = re.compile(r"^0[xX]0*[0-9a-fA-F]{1,16}$")
 
 
 def _decode_default_value(value: str) -> object:

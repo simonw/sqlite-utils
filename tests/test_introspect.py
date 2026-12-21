@@ -517,6 +517,7 @@ def test_table_default_values_keyword_literals(fresh_db):
         ("0x0", 0),
         ("0x7FFFFFFFFFFFFFFF", 9223372036854775807),
         ("0xFFFFFFFFFFFFFFFF", -1),
+        ("0x00000000000000000FF", 255),
     ),
 )
 def test_table_default_values_hexadecimal_integers(fresh_db, literal, expected):
