@@ -5804,6 +5804,9 @@ def resolve_extracts(
     return extracts
 
 
+HEX_INTEGER_RE = re.compile(r"^0[xX][0-9a-fA-F]{1,16}$")
+
+
 def _decode_default_value(value: str) -> object:
     if value.startswith("'") and value.endswith("'"):
         # It's a string; unescape doubled single quotes
@@ -5811,6 +5814,13 @@ def _decode_default_value(value: str) -> object:
     if value.isdigit():
         # It's an integer
         return int(value)
+    if HEX_INTEGER_RE.match(value):
+        # It's a hexadecimal integer literal, which SQLite interprets as a
+        # 64-bit two's-complement integer
+        decoded = int(value, 16)
+        if decoded >= 2**63:
+            decoded -= 2**64
+        return decoded
     if value.startswith("X'") and value.endswith("'"):
         # It's a binary string, stored as hex
         to_decode = value[2:-1]
