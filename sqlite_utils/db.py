@@ -5499,6 +5499,10 @@ class Table(Queryable):
           already exists.
         """
         if isinstance(other_table, str):
+            if pk is DEFAULT:
+                # Like .lookup(), give a newly created table an integer "id"
+                # primary key, so the m2m table has something to reference
+                pk = None if self.db.table(other_table).exists() else "id"
             other_table = self.db.table(other_table, pk=pk)
         our_id = self.last_pk
         if lookup is not None:
