@@ -296,6 +296,41 @@ def test_execute_failed_write_rolls_back_implicit_transaction(tmpdir):
     db2.close()
 
 
+def test_execute_rolls_back_failed_implicit_commit(fresh_db):
+    fresh_db.execute("pragma foreign_keys = on")
+    fresh_db.execute("create table parent (id integer primary key)")
+    fresh_db.execute(
+        "create table child (pid references parent(id) deferrable initially deferred)"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        fresh_db.execute("insert into child values (1)")
+    assert not fresh_db.conn.in_transaction
+    fresh_db.execute("insert into parent values (1)")
+    assert fresh_db.execute("select * from child").fetchall() == []
+    assert not fresh_db.conn.in_transaction
+
+
+def test_execute_rolls_back_busy_implicit_commit(tmpdir):
+    path = str(tmpdir / "test.db")
+    db = Database(path)
+    reader = sqlite3.connect(path, timeout=0)
+    try:
+        db.execute("pragma journal_mode = delete").fetchall()
+        db.execute("pragma busy_timeout = 0")
+        db.execute("create table t (id integer primary key)")
+        # A shared lock allows the insert but prevents the writer committing.
+        reader.execute("begin")
+        reader.execute("select * from t").fetchall()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.execute("insert into t values (1)")
+        reader.rollback()
+        db.execute("insert into t values (2)")
+        assert reader.execute("select * from t").fetchall() == [(2,)]
+    finally:
+        reader.close()
+        db.close()
+
+
 def test_execute_failed_write_preserves_explicit_transaction(fresh_db):
     # A failed write inside an explicit transaction must not roll back
     # the caller's earlier work - only the caller decides that
