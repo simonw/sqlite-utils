@@ -672,9 +672,21 @@ def flatten(row: dict[str, Any]) -> dict[str, Any]:
     """
     Turn a nested dict e.g. ``{"a": {"b": 1}}`` into a flat dict: ``{"a_b": 1}``
 
+    Raises ``ValueError`` if two different JSON paths produce the same flattened
+    key name.  For example, ``{"user_id": 7, "user": {"id": 42}}`` would
+    silently overwrite ``user_id`` with ``42``; this function raises instead.
+
     :param row: A Python dictionary, optionally with nested dictionaries
     """
-    return dict(_flatten(row))
+    result: dict[str, Any] = {}
+    for key, value in _flatten(row):
+        if key in result:
+            raise ValueError(
+                f"Flattening produced duplicate key {key!r} - "
+                "two different paths in the row map to the same column name"
+            )
+        result[key] = value
+    return result
 
 
 def _register_db_for_cleanup(db):

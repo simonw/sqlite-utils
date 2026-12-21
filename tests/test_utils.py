@@ -88,6 +88,28 @@ def test_flatten(input, expected):
 
 
 @pytest.mark.parametrize(
+    "row",
+    (
+        # flat key and nested key both flatten to "user_id"
+        {"user_id": 7, "user": {"id": 42}},
+        # ordering should not matter
+        {"user": {"id": 42}, "user_id": 7},
+        # deeper nesting: "a_b_c" from two paths
+        {"a_b_c": 1, "a": {"b": {"c": 2}}},
+    ),
+)
+def test_flatten_raises_on_duplicate_keys(row):
+    """flatten() must raise ValueError when two paths produce the same column name.
+
+    Regression for: https://github.com/simonw/sqlite-utils/issues/1102
+    Previously dict(_flatten(row)) silently kept the last value, so the
+    result depended on key order in the original JSON.
+    """
+    with pytest.raises(ValueError, match="duplicate key"):
+        utils.flatten(row)
+
+
+@pytest.mark.parametrize(
     "input,expected",
     (
         ([], []),
