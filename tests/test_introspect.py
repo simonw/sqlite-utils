@@ -509,6 +509,32 @@ def test_table_default_values_keyword_literals(fresh_db):
     }
 
 
+@pytest.mark.parametrize(
+    "literal,expected",
+    (
+        ("0xFF", 255),
+        ("0X1a", 26),
+        ("0x0", 0),
+        ("0x7FFFFFFFFFFFFFFF", 9223372036854775807),
+        ("0xFFFFFFFFFFFFFFFF", -1),
+        ("0x00000000000000000FF", 255),
+    ),
+)
+def test_table_default_values_hexadecimal_integers(fresh_db, literal, expected):
+    # https://github.com/simonw/sqlite-utils/issues/1108
+    fresh_db.execute("create table src (x integer default {})".format(literal))
+    defaults = fresh_db.table("src").default_values
+    assert defaults == {"x": expected}
+    # Round-trip: the decoded default should match what SQLite stores
+    fresh_db.table("dst").create({"x": int}, defaults=defaults)
+    fresh_db.execute("insert into src default values")
+    fresh_db.execute("insert into dst default values")
+    src_row = fresh_db.execute("select x, typeof(x) from src").fetchone()
+    dst_row = fresh_db.execute("select x, typeof(x) from dst").fetchone()
+    assert src_row == (expected, "integer")
+    assert dst_row == src_row
+
+
 def test_pks_use_primary_key_declaration_order(fresh_db):
     # PRIMARY KEY (a, b) declared against columns stored in order (b, a) -
     # pks must follow the declaration order, which is what SQLite uses to
