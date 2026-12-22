@@ -1589,3 +1589,72 @@ def test_transform_refuses_to_drop_column_used_by_remaining_check(fresh_db):
     ):
         ranges.transform(drop={"maximum"})
     assert ranges.schema == schema_before
+
+
+@pytest.fixture
+def lines(fresh_db):
+    if sqlite3.sqlite_version_info < (3, 31, 0):
+        pytest.skip("Generated columns require SQLite 3.31.0")
+    fresh_db.execute("""
+        CREATE TABLE lines (
+            id INTEGER PRIMARY KEY,
+            price INTEGER,
+            qty INTEGER,
+            total INTEGER GENERATED ALWAYS AS (price * qty) STORED NOT NULL,
+            label TEXT AS ('Total: ' || total),
+            note TEXT
+        )
+    """)
+    lines = fresh_db.table("lines")
+    lines.insert({"id": 1, "price": 5, "qty": 3, "note": "x"})
+    return lines
+
+
+def test_transform_preserves_generated_columns(lines):
+    lines.create_index(["total"])
+    lines.transform(rename={"note": "comment"})
+    assert lines.schema == (
+        'CREATE TABLE "lines" (\n'
+        '   "id" INTEGER PRIMARY KEY,\n'
+        '   "price" INTEGER,\n'
+        '   "qty" INTEGER,\n'
+        '   "total" INTEGER GENERATED ALWAYS AS (price * qty) STORED NOT NULL,\n'
+        "   \"label\" TEXT GENERATED ALWAYS AS ('Total: ' || total) VIRTUAL,\n"
+        '   "comment" TEXT\n'
+        ")"
+    )
+    assert [index.columns for index in lines.indexes] == [["total"]]
+    # Generated values should still be calculated for new rows
+    lines.insert({"id": 2, "price": 7, "qty": 2, "comment": "y"})
+    assert [(row["total"], row["label"]) for row in lines.rows] == [
+        (15, "Total: 15"),
+        (14, "Total: 14"),
+    ]
+
+
+def test_transform_rename_updates_generated_column_expressions(lines):
+    lines.transform(rename={"price": "unit price", "total": "amount"})
+    assert list(lines.rows) == [
+        {
+            "id": 1,
+            "unit price": 5,
+            "qty": 3,
+            "amount": 15,
+            "label": "Total: 15",
+            "note": "x",
+        }
+    ]
+
+
+def test_transform_can_drop_generated_columns(lines):
+    lines.transform(drop={"qty", "total", "label"})
+    assert list(lines.rows) == [{"id": 1, "price": 5, "note": "x"}]
+
+
+def test_transform_refuses_to_drop_column_used_by_generated_column(lines):
+    schema_before = lines.schema
+    with pytest.raises(
+        TransformError, match="Cannot drop column 'qty'.*generated column 'total'"
+    ):
+        lines.transform(drop={"qty"})
+    assert lines.schema == schema_before
