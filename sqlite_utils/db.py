@@ -29,6 +29,7 @@ from sqlite_utils.plugins import ensure_plugins_loaded, pm
 from .create_table_parser import (
     Check,
     ColumnComments,
+    Generated,
     ParseError,
     Unique,
     UniqueColumn,
@@ -37,6 +38,7 @@ from .create_table_parser import (
     parse_checks,
     parse_column_collations,
     parse_column_comments,
+    parse_generated_columns,
     parse_uniques,
     rewrite_check_expression,
     sql_ends_in_line_comment,
@@ -104,6 +106,12 @@ def _check_constraint_sql(check: Check) -> str:
     prefix = f"CONSTRAINT {quote_identifier(check.name)} " if check.name else ""
     newline = "\n" if sql_ends_in_line_comment(check.check) else ""
     return f"{prefix}CHECK ({check.check}{newline})"
+
+
+def _generated_column_sql(generated: Generated) -> str:
+    newline = "\n" if sql_ends_in_line_comment(generated.expression) else ""
+    storage = "STORED" if generated.stored else "VIRTUAL"
+    return f"GENERATED ALWAYS AS ({generated.expression}{newline}) {storage}"
 
 
 def _unique_constraint_sql(unique: Unique) -> str:
@@ -1449,6 +1457,7 @@ class Database:
         _autoincrement: str | None = None,
         _uniques: Iterable[Unique] | None = None,
         _column_collations: Mapping[str, str] | None = None,
+        _generated: Mapping[str, Generated] | None = None,
     ) -> str:
         """
         Returns the SQL ``CREATE TABLE`` statement for creating the specified table.
@@ -1501,6 +1510,10 @@ class Database:
         column_collations = {
             resolve_casing(name, columns): collation
             for name, collation in (_column_collations or {}).items()
+        }
+        generated_columns = {
+            resolve_casing(name, columns): generated
+            for name, generated in (_generated or {}).items()
         }
         checks = list(_checks or ())
         checks_by_column: dict[str, list[Check]] = {}
@@ -1618,6 +1631,10 @@ class Database:
                 raise ValueError("AUTOINCREMENT requires a single-column primary key")
         for column_name, column_type in column_items:
             column_extras = []
+            if column_name in generated_columns:
+                column_extras.append(
+                    _generated_column_sql(generated_columns[column_name])
+                )
             if column_name in column_collations:
                 column_extras.append(
                     f"COLLATE {quote_identifier(column_collations[column_name])}"
@@ -2248,6 +2265,15 @@ class Queryable:
             f"PRAGMA table_info({quote_identifier(self.name)})"
         ).fetchall()
         return [Column(*row) for row in rows]
+
+    def _columns_including_generated(self) -> list["Column"]:
+        # PRAGMA table_info leaves out generated columns. table_xinfo includes
+        # them, with hidden set to 2 for VIRTUAL or 3 for STORED. It returns no
+        # rows on SQLite versions before 3.26, which have no generated columns.
+        rows = self.db.execute(
+            f"PRAGMA table_xinfo({quote_identifier(self.name)})"
+        ).fetchall()
+        return [Column(*row[:6]) for row in rows if row[6] != 1] or self.columns
 
     @property
     def columns_dict(self) -> dict[str, Any]:
@@ -2881,7 +2907,10 @@ class Table(Queryable):
 
         # Resolve column references against the existing schema, matching
         # case-insensitively the way SQLite does
-        existing_columns = self.columns_dict
+        all_columns = self._columns_including_generated()
+        existing_columns = {
+            column.name: column_affinity(column.type) for column in all_columns
+        }
         types = {resolve_casing(c, existing_columns): t for c, t in types.items()}
         rename = {resolve_casing(c, existing_columns): v for c, v in rename.items()}
         drop = {resolve_casing(c, existing_columns) for c in drop}
@@ -2910,6 +2939,10 @@ class Table(Queryable):
             existing_column_collations = parse_column_collations(self.schema)
             existing_autoincrement = parse_autoincrement(self.schema)
             existing_uniques = parse_uniques(self.schema)
+            existing_generated = {
+                resolve_casing(column, existing_columns): generated
+                for column, generated in parse_generated_columns(self.schema).items()
+            }
         except ParseError as ex:
             raise TransformError(
                 f"Could not parse table schema for table {self.name!r}: {ex}"
@@ -2934,6 +2967,21 @@ class Table(Queryable):
                     name=check.name,
                     column=rename.get(owner) or owner,
                 )
+            )
+
+        create_table_generated: dict[str, Generated] = {}
+        for column, generated in existing_generated.items():
+            if column in drop:
+                continue
+            for dropped_column in drop:
+                if check_references_identifier(generated.expression, dropped_column):
+                    raise TransformError(
+                        f"Cannot drop column {dropped_column!r}: it is used by "
+                        f"generated column {column!r}"
+                    )
+            create_table_generated[rename.get(column) or column] = Generated(
+                rewrite_check_expression(generated.expression, rename),
+                stored=generated.stored,
             )
 
         create_table_uniques: list[Unique] = []
@@ -3057,7 +3105,7 @@ class Table(Queryable):
                     create_table_foreign_keys.append(fk_with_renamed_columns(fk))
 
         new_table_name = f"{self.name}_new_{tmp_suffix or os.urandom(6).hex()}"
-        current_column_pairs = list(self.columns_dict.items())
+        current_column_pairs = list(existing_columns.items())
         new_column_pairs = []
         copy_from_to = {column: column for column, _ in current_column_pairs}
         for name, type_ in current_column_pairs:
@@ -3067,7 +3115,11 @@ class Table(Queryable):
                 continue
             new_name = rename.get(name) or name
             new_column_pairs.append((new_name, type_))
-            copy_from_to[name] = new_name
+            if name in existing_generated:
+                # SQLite calculates these values, they cannot be inserted
+                del copy_from_to[name]
+            else:
+                copy_from_to[name] = new_name
 
         if existing_autoincrement:
             existing_autoincrement = resolve_casing(
@@ -3109,7 +3161,7 @@ class Table(Queryable):
         # not_null may be a set or dict, need to convert to a set
         create_table_not_null = {
             rename.get(c.name) or c.name
-            for c in self.columns
+            for c in all_columns
             if c.notnull
             if c.name not in drop
         }
@@ -3159,6 +3211,7 @@ class Table(Queryable):
                 _autoincrement=create_table_autoincrement,
                 _uniques=create_table_uniques,
                 _column_collations=create_table_column_collations,
+                _generated=create_table_generated,
             ).strip()
         ]
 

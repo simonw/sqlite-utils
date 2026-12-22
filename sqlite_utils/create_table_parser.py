@@ -50,6 +50,12 @@ class Unique:
     end: int = field(default=-1, compare=False, repr=False)
 
 
+@dataclass(frozen=True)
+class Generated:
+    expression: str
+    stored: bool = False
+
+
 class ParseError(ValueError):
     pass
 
@@ -810,6 +816,44 @@ def parse_column_collations(create_sql: str) -> dict[str, str]:
         if collation:
             collations[_unquote(head.text)] = collation
     return collations
+
+
+def parse_generated_columns(create_sql: str) -> dict[str, Generated]:
+    """Return the expression used by each generated column, keyed by column."""
+    body_info = _table_body(create_sql)
+    if body_info is None:
+        return {}
+    body, _ = body_info
+    generated: dict[str, Generated] = {}
+    for item, _, _ in _split_spans(body, _lex(body)):
+        item_tokens = _meaningful(_lex(item))
+        if not item_tokens:
+            continue
+        head = item_tokens[0]
+        if (
+            head.kind == "word" and head.text.upper() in _TABLE_CONSTRAINT_KEYWORDS
+        ) or head.is_keyword("CONSTRAINT"):
+            continue
+        index = 1
+        while index < len(item_tokens):
+            token = item_tokens[index]
+            if token.text == "(":
+                index = _matching_paren(item_tokens, index) + 1
+                continue
+            if (
+                token.is_keyword("AS")
+                and index + 1 < len(item_tokens)
+                and item_tokens[index + 1].text == "("
+            ):
+                close = _matching_paren(item_tokens, index + 1)
+                generated[_unquote(head.text)] = Generated(
+                    item[item_tokens[index + 1].end : item_tokens[close].start].strip(),
+                    stored=close + 1 < len(item_tokens)
+                    and item_tokens[close + 1].is_keyword("STORED"),
+                )
+                break
+            index += 1
+    return generated
 
 
 def parse_column_comments(create_sql: str) -> dict[str, ColumnComments]:
