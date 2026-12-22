@@ -1945,6 +1945,19 @@ def test_transform(db_path, args, expected_schema):
     assert schema == expected_schema
 
 
+def test_transform_unknown_column_fails_cleanly(db_path):
+    db = Database(db_path)
+    with db.conn:
+        db.table("dogs").insert({"id": 1, "name": "Cleo"}, pk="id")
+    result = CliRunner().invoke(
+        cli.cli, ["transform", db_path, "dogs", "--drop", "nmae"]
+    )
+    assert result.exit_code == 1
+    assert "drop='nmae'" in result.output
+    assert "Traceback" not in result.output
+    assert [column.name for column in db.table("dogs").columns] == ["id", "name"]
+
+
 def test_transform_sql(db_path):
     db = Database(db_path)
     with db.conn:

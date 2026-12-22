@@ -1813,6 +1813,14 @@ To keep the original table around instead of dropping it, pass the ``keep_table=
 
 This method raises a ``sqlite_utils.db.TransformError`` exception if the table cannot be transformed, usually because there are existing constraints or indexes that are incompatible with modifications to the columns.
 
+Column names passed to ``transform()`` are matched case-insensitively against the existing schema. A name that matches no column raises a ``sqlite_utils.db.TransformError`` listing the unknown names, rather than being silently ignored:
+
+.. code-block:: python
+
+    table.transform(drop={"nmae"})
+    # sqlite_utils.db.TransformError: transform() was given columns that do not
+    # exist in table 'dogs': drop='nmae'. Existing columns are: id, name, age
+
 .. note::
     In the CLI: :ref:`sqlite-utils transform <cli_transform_table>`
 

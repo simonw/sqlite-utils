@@ -1589,3 +1589,45 @@ def test_transform_refuses_to_drop_column_used_by_remaining_check(fresh_db):
     ):
         ranges.transform(drop={"maximum"})
     assert ranges.schema == schema_before
+
+
+@pytest.mark.parametrize(
+    "kwargs,unknown",
+    [
+        ({"types": {"nmae": int}}, "types='nmae'"),
+        ({"rename": {"nmae": "title"}}, "rename='nmae'"),
+        ({"drop": {"nmae"}}, "drop='nmae'"),
+        ({"column_order": ["nmae"]}, "column_order='nmae'"),
+        ({"not_null": {"nmae"}}, "not_null='nmae'"),
+        ({"not_null": {"nmae": False}}, "not_null='nmae'"),
+        ({"defaults": {"nmae": 1}}, "defaults='nmae'"),
+        ({"drop_foreign_keys": ["nmae"]}, "drop_foreign_keys='nmae'"),
+        ({"drop_foreign_keys": [("nmae", "name")]}, "drop_foreign_keys='nmae'"),
+    ],
+)
+def test_transform_unknown_column_raises(fresh_db, kwargs, unknown):
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo", "age": 4}, pk="id")
+    schema_before = dogs.schema
+    with pytest.raises(TransformError, match="do not exist in table 'dogs'") as ex:
+        dogs.transform(**kwargs)
+    assert unknown in str(ex.value)
+    assert "Existing columns are: id, name, age" in str(ex.value)
+    assert dogs.schema == schema_before
+
+
+def test_transform_reports_every_unknown_column_at_once(fresh_db):
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id")
+    with pytest.raises(TransformError) as ex:
+        dogs.transform(drop={"nmae"}, types={"agge": int})
+    message = str(ex.value)
+    assert "drop='nmae'" in message
+    assert "types='agge'" in message
+
+
+def test_transform_still_matches_column_names_case_insensitively(fresh_db):
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo", "age": 4}, pk="id")
+    dogs.transform(drop={"NAMe"})
+    assert [column.name for column in dogs.columns] == ["id", "age"]
