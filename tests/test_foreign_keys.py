@@ -730,3 +730,65 @@ def test_add_foreign_keys_compound_column_count_mismatch_errors(fresh_db):
         )
     assert "same number of columns" in str(ex.value)
     assert fresh_db.table("courses").foreign_keys == []
+
+
+@pytest.mark.parametrize(
+    "definition, covered",
+    [
+        ("(a, b)", True),
+        ("(a, b, note)", True),
+        ("(a DESC, b, lower(note))", True),
+        ("(a, b) WHERE note IS NOT NULL", False),
+        ("(a)", False),
+        ("(note, a, b)", False),
+        ("(a, note, b)", False),
+        ("(a, lower(b))", False),
+    ],
+)
+def test_compound_foreign_key_index_coverage(definition, covered):
+    db = Database(memory=True)
+    db.executescript(f"""
+        CREATE TABLE parent (a, b, PRIMARY KEY (a, b));
+        CREATE TABLE child (
+            a, b, note, FOREIGN KEY (a, b) REFERENCES parent (a, b)
+        );
+        CREATE INDEX existing ON child {definition};
+    """)
+    db.index_foreign_keys()
+    indexes = db.table("child").indexes
+    assert any(i.name == "existing" for i in indexes)
+    added = [i for i in indexes if i.name != "existing"]
+    if covered:
+        assert not added
+    else:
+        assert [i.columns for i in added] == [["a", "b"]]
+        assert not added[0].partial
+
+    db.index_foreign_keys()
+    assert db.table("child").indexes == indexes
+
+
+@pytest.mark.parametrize("compound_first", [True, False])
+def test_overlapping_foreign_keys_share_leading_columns(compound_first):
+    db = Database(memory=True)
+    constraints = [
+        "FOREIGN KEY (tenant, item) REFERENCES items (tenant, id)",
+        "FOREIGN KEY (tenant) REFERENCES tenants (id)",
+    ]
+    if not compound_first:
+        constraints.reverse()
+    db.executescript(f"""
+        CREATE TABLE tenants (id PRIMARY KEY);
+        CREATE TABLE items (tenant, id, PRIMARY KEY (tenant, id));
+        CREATE TABLE entries (
+            tenant, item REFERENCES catalog (id),
+            {', '.join(constraints)}
+        );
+        CREATE TABLE catalog (id PRIMARY KEY);
+    """)
+    db.index_foreign_keys()
+    # The trailing column still needs an independent lookup path.
+    assert sorted(i.columns for i in db.table("entries").indexes) == [
+        ["item"],
+        ["tenant", "item"],
+    ]

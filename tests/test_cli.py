@@ -3011,3 +3011,29 @@ def test_extract_view_clean_error(db_path):
     assert result.exit_code == 1
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.output.startswith("Error:")
+
+
+def test_index_foreign_keys_partial_index_name_collision(db_path):
+    db = Database(db_path)
+    db.executescript("""
+        CREATE TABLE parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE child (pid REFERENCES parent(id), active INTEGER);
+        CREATE INDEX idx_child_pid ON child(pid) WHERE active = 1;
+        INSERT INTO parent VALUES (1);
+        INSERT INTO child VALUES (1, 0);
+    """)
+    runner = CliRunner()
+    for _ in range(2):
+        result = runner.invoke(cli.cli, ["index-foreign-keys", db_path])
+        assert result.exit_code == 0, result.output
+
+    indexes = db.table("child").indexes
+    assert {i.name: i.partial for i in indexes} == {
+        "idx_child_pid": 1,
+        "idx_child_pid_2": 0,
+    }
+    # Force use of the new index to check that inactive children are included.
+    rows = db.execute(
+        "SELECT active FROM child INDEXED BY idx_child_pid_2 WHERE pid = 1"
+    ).fetchall()
+    assert rows == [(0,)]

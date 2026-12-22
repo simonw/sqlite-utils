@@ -2027,13 +2027,23 @@ class Database:
         "Create indexes for every foreign key column on every table in the database."
         for table_name in self.table_names():
             table = self.table(table_name)
-            existing_indexes = {tuple(i.columns) for i in table.indexes}
-            for fk in table.foreign_keys:
-                # A compound foreign key gets a single composite index
-                fk_columns = tuple(fk.columns)
-                if fk_columns not in existing_indexes:
-                    table.create_index(fk.columns, find_unique_name=True)
-                    existing_indexes.add(fk_columns)
+            # Process longer keys first: an index on (a, b) also serves (a),
+            # regardless of the order of REFERENCES clauses in the schema.
+            keys = sorted(
+                table.foreign_keys, key=lambda fk: len(fk.columns), reverse=True
+            )
+            if not keys:
+                continue
+
+            # A partial index may omit children of the referenced row. Only
+            # compare leading columns; trailing expressions appear as None.
+            indexes = [tuple(i.columns) for i in table.indexes if not i.partial]
+            for fk in keys:
+                columns = tuple(fk.columns)
+                if any(index[: len(columns)] == columns for index in indexes):
+                    continue
+                table.create_index(fk.columns, find_unique_name=True)
+                indexes.append(columns)
 
     def vacuum(self) -> None:
         "Run a SQLite ``VACUUM`` against the database."
