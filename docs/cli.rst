@@ -2945,6 +2945,14 @@ You can run VACUUM to optimize your database like so:
 
     sqlite-utils vacuum mydb.db
 
+``VACUUM`` builds a temporary copy of the entire database, by default in the system temporary directory. If that directory is too small for a large database the command will fail with a ``database or disk is full`` error. You can use the ``SQLITE_TMPDIR`` environment variable to point SQLite at a directory with more free space:
+
+.. code-block:: bash
+
+    SQLITE_TMPDIR=/mnt/big-disk/tmp sqlite-utils vacuum mydb.db
+
+See :ref:`python_api_vacuum_temp_store` for more options.
+
 .. note::
     In Python: :ref:`db.vacuum() <python_api_vacuum>`  CLI reference: :ref:`sqlite-utils vacuum <cli_ref_vacuum>`
 

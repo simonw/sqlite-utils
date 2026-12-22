@@ -3248,6 +3248,25 @@ You can optimize your database by running VACUUM against it like so:
 .. note::
     In the CLI: :ref:`sqlite-utils vacuum <cli_vacuum>`
 
+.. _python_api_vacuum_temp_store:
+
+Avoiding "database or disk is full" errors
+------------------------------------------
+
+``VACUUM`` works by building a complete temporary copy of the database. By default SQLite writes that copy to a temporary file in the system temporary directory - usually ``/tmp`` - so running ``VACUUM`` against a very large database can fail with a ``sqlite3.OperationalError: database or disk is full`` error if that directory does not have enough free space, even if the disk holding the database itself has plenty.
+
+One way to avoid this is to tell SQLite to keep temporary data in memory instead, using `PRAGMA temp_store <https://www.sqlite.org/pragma.html#pragma_temp_store>`__. This setting only applies to the current connection, so execute it on the same ``Database`` object before running the ``VACUUM``:
+
+.. code-block:: python
+
+    db = Database("my_database.db")
+    db.execute("PRAGMA temp_store = memory")
+    db.vacuum()
+
+This needs enough available RAM to hold the temporary copy of the database.
+
+Alternatively, you can point SQLite at a temporary directory with more free space by setting the ``SQLITE_TMPDIR`` environment variable before starting Python - see `Temporary File Storage Locations <https://www.sqlite.org/tempfiles.html#temporary_file_storage_locations>`__. The ``PRAGMA temp_store_directory`` setting that was previously used for this is deprecated.
+
 .. _python_api_wal:
 
 WAL mode
