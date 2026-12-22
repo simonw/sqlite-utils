@@ -31,6 +31,7 @@ from sqlite_utils.db import (
     NoTable,
     NoView,
     PrimaryKeyRequired,
+    TransformError,
     quote_identifier,
 )
 from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
@@ -2881,10 +2882,16 @@ def transform(
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
     if sql:
-        for line in db.table(table).transform_sql(**kwargs):
-            click.echo(line)
+        try:
+            for line in db.table(table).transform_sql(**kwargs):
+                click.echo(line)
+        except TransformError as ex:
+            raise click.ClickException(str(ex))
     else:
-        call.run(db)
+        try:
+            call.run(db)
+        except TransformError as ex:
+            raise click.ClickException(str(ex))
 
 
 @cli.command()
