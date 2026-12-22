@@ -2019,6 +2019,8 @@ Comments immediately before or after a column definition are preserved too. They
 
 Column collations such as ``name TEXT COLLATE NOCASE`` are preserved as well. They move with the column if it is renamed, and are removed if the column is dropped.
 
+`Generated columns <https://www.sqlite.org/gencol.html>`__ are preserved too. Renaming a column updates any generated column expressions that use it. Dropping a column that is still used by a generated column raises a ``TransformError``.
+
 .. _python_api_transform_views:
 
 Tables referenced by views
