@@ -2904,6 +2904,45 @@ class Table(Queryable):
         if column_order is not None:
             column_order = [resolve_casing(c, existing_columns) for c in column_order]
 
+        # Every column reference has to name a real column - SQLite ignores the
+        # unknown ones, so a typo would silently do nothing (#1117)
+        referenced: list[tuple[str, str]] = []
+        referenced.extend(("types", column) for column in types)
+        referenced.extend(("rename", column) for column in rename)
+        referenced.extend(("drop", column) for column in drop)
+        referenced.extend(("column_order", column) for column in (column_order or ()))
+        if isinstance(not_null, dict):
+            referenced.extend(("not_null", column) for column in not_null)
+        elif not_null:
+            referenced.extend(("not_null", column) for column in not_null)
+        referenced.extend(("defaults", column) for column in (defaults or {}))
+        unknown = {
+            f"{option}={column!r}"
+            for option, column in referenced
+            if column not in existing_columns
+        }
+        # drop_foreign_keys is matched case-insensitively further down, so compare
+        # it the same way here
+        existing_columns_folded = {fold_identifier_case(c) for c in existing_columns}
+        for dropped_foreign_key in drop_foreign_keys or ():
+            columns = (
+                (dropped_foreign_key,)
+                if isinstance(dropped_foreign_key, str)
+                else tuple(dropped_foreign_key)
+            )
+            unknown.update(
+                f"drop_foreign_keys={column!r}"
+                for column in columns
+                if fold_identifier_case(column) not in existing_columns_folded
+            )
+        unknown = sorted(unknown)
+        if unknown:
+            raise TransformError(
+                "transform() was given columns that do not exist in table "
+                f"{self.name!r}: {', '.join(unknown)}. Existing columns are: "
+                f"{', '.join(existing_columns)}"
+            )
+
         try:
             existing_checks = self.checks
             existing_column_comments = parse_column_comments(self.schema)
