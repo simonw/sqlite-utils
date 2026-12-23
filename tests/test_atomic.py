@@ -381,3 +381,17 @@ def test_atomic_preserves_error_from_insert_or_rollback(fresh_db):
     with pytest.raises(sqlite3.IntegrityError), fresh_db.atomic():
         fresh_db.execute("insert or rollback into t (id) values (1)")
     assert not fresh_db.conn.in_transaction
+
+
+def test_execute_rolls_back_when_deferred_commit_fails(fresh_db):
+    fresh_db.execute("pragma foreign_keys = on")
+    fresh_db.execute("create table parent (id integer primary key)")
+    fresh_db.execute(
+        "create table child (pid references parent(id) deferrable initially deferred)"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        fresh_db.execute("insert into child values (1)")
+    assert not fresh_db.conn.in_transaction
+    assert fresh_db.execute("select * from child").fetchall() == []
+    fresh_db.execute("insert into parent values (1)")
+    assert fresh_db.execute("select * from parent").fetchall() == [(1,)]
