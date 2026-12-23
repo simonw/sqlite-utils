@@ -5814,6 +5814,11 @@ def _decode_default_value(value: str) -> object:
     if value.isdigit():
         # It's an integer
         return int(value)
+    if value.lower().startswith("0x") and len(value) > 2:
+        try:
+            return int(value, 16)
+        except ValueError:
+            pass
     if value.startswith("X'") and value.endswith("'"):
         # It's a binary string, stored as hex
         to_decode = value[2:-1]

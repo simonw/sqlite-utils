@@ -494,6 +494,18 @@ def test_table_default_values_escaped_quotes(fresh_db):
     assert fresh_db.table("t").default_values == {"name": "O'Brien"}
 
 
+def test_table_default_values_hexadecimal_integer(fresh_db):
+    fresh_db.execute("create table t (value integer default 0xFF)")
+    defaults = fresh_db.table("t").default_values
+    assert defaults == {"value": 255}
+    fresh_db.table("copy").create({"value": int}, defaults=defaults)
+    fresh_db.execute("insert into copy default values")
+    assert fresh_db.execute("select value, typeof(value) from copy").fetchone() == (
+        255,
+        "integer",
+    )
+
+
 def test_table_default_values_keyword_literals(fresh_db):
     fresh_db.execute(
         "create table t ("
