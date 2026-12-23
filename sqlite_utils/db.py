@@ -1084,7 +1084,7 @@ class Database:
             # default into a string ('TRUE' instead of 1, 'NULL' instead of null).
             return value
 
-        if str(value).endswith(")"):
+        if _is_balanced_parenthesized_expression(value):
             # Expr
             return f"({value})"
 
@@ -5776,6 +5776,21 @@ class View(Queryable):
         except sqlite3.OperationalError:
             if not ignore:
                 raise
+
+
+def _is_balanced_parenthesized_expression(value: object) -> bool:
+    text = str(value)
+    if not text.endswith(")"):
+        return False
+    depth = 0
+    for char in text:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
 
 
 def jsonify_if_needed(value: object) -> object:
