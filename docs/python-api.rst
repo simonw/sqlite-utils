@@ -1813,6 +1813,8 @@ To keep the original table around instead of dropping it, pass the ``keep_table=
 
 This method raises a ``sqlite_utils.db.TransformError`` exception if the table cannot be transformed, usually because there are existing constraints or indexes that are incompatible with modifications to the columns.
 
+It raises a ``ValueError`` if ``types=``, ``rename=``, ``drop=``, ``not_null=`` or ``defaults=`` refers to a column that does not exist.
+
 .. note::
     In the CLI: :ref:`sqlite-utils transform <cli_transform_table>`
 

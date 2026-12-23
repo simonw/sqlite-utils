@@ -1945,6 +1945,30 @@ def test_transform(db_path, args, expected_schema):
     assert schema == expected_schema
 
 
+@pytest.mark.parametrize("extra", ([], ["--sql"]))
+@pytest.mark.parametrize(
+    "args",
+    (
+        ["--drop", "nmae"],
+        ["--rename", "nmae", "title"],
+        ["--type", "nmae", "integer"],
+        ["--not-null", "nmae"],
+        ["--not-null-false", "nmae"],
+        ["--default", "nmae", "1"],
+    ),
+)
+def test_transform_unknown_column_error(db_path, args, extra):
+    db = Database(db_path)
+    with db.conn:
+        db.table("dogs").insert({"id": 1, "name": "Cleo"}, pk="id")
+    schema = db.table("dogs").schema
+    result = CliRunner().invoke(cli.cli, ["transform", db_path, "dogs"] + args + extra)
+    assert result.exit_code == 1
+    assert result.output.startswith("Error: ")
+    assert "nmae" in result.output
+    assert db.table("dogs").schema == schema
+
+
 def test_transform_sql(db_path):
     db = Database(db_path)
     with db.conn:

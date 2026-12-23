@@ -576,6 +576,26 @@ def test_insert_convert_json_csv_jsonnl(db_path, options, input):
     ]
 
 
+def test_insert_csv_convert_can_rename_columns(db_path):
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "insert",
+            db_path,
+            "rows",
+            "-",
+            "--csv",
+            "--convert",
+            'return {"renamed": row["a"], "b": row["b"]}',
+        ],
+        input="a,b\n1,2\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    table = Database(db_path)["rows"]
+    assert list(table.rows) == [{"renamed": "1", "b": 2}]
+
+
 def test_insert_convert_text(db_path):
     result = CliRunner().invoke(
         cli.cli,

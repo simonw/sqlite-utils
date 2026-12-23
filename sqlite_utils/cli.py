@@ -32,6 +32,7 @@ from sqlite_utils.db import (
     NoView,
     PrimaryKeyRequired,
     quote_identifier,
+    resolve_casing,
 )
 from sqlite_utils.plugins import ensure_plugins_loaded, get_plugins, pm
 from sqlite_utils.recording import Call, render_value
@@ -1214,7 +1215,15 @@ def insert_upsert_implementation(
         ):
             detected_types = tracker.types
             detected_types.update(column_type_overrides)
-            db.table(table).transform(types=detected_types)
+            # --convert may have renamed or removed columns since they were tracked
+            columns = db.table(table).columns_dict
+            db.table(table).transform(
+                types={
+                    column: type_
+                    for column, type_ in detected_types.items()
+                    if resolve_casing(column, columns) in columns
+                }
+            )
 
     if code is not None:
         if file is not None:
@@ -2880,11 +2889,14 @@ def transform(
     db = sqlite_utils.Database(path)
     _register_db_for_cleanup(db)
     _load_extensions(db, load_extension)
-    if sql:
-        for line in db.table(table).transform_sql(**kwargs):
-            click.echo(line)
-    else:
-        call.run(db)
+    try:
+        if sql:
+            for line in db.table(table).transform_sql(**kwargs):
+                click.echo(line)
+        else:
+            call.run(db)
+    except ValueError as ex:
+        raise click.ClickException(str(ex))
 
 
 @cli.command()
