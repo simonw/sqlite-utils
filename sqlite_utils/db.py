@@ -423,6 +423,7 @@ if np:
                 np.float32: "REAL",
                 np.float64: "REAL",
                 np.bool_: "INTEGER",
+                np.ndarray: "TEXT",
             }
         )
     except AttributeError:
@@ -5784,6 +5785,8 @@ def jsonify_if_needed(value: object) -> object:
     if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
+    if np is not None and isinstance(value, np.ndarray):
+        return json.dumps(value.tolist(), default=repr, ensure_ascii=False)
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, default=repr, ensure_ascii=False)
     elif isinstance(value, (datetime.time, datetime.date, datetime.datetime)):
