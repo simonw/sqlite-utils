@@ -57,3 +57,16 @@ def test_insert_empty_record_uses_default_values(fresh_db):
     assert rows[0]["name"] is None
     assert rows[0]["timestamp"] is not None
     assert rows[0]["is_active"] == 1
+
+
+def test_default_text_ending_in_closing_parenthesis(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/1077
+    fresh_db["t"].create({"x": str}, defaults={"x": "hello)"})
+    assert "'hello)'" in fresh_db["t"].schema
+
+
+def test_default_expression_with_balanced_parentheses_stays_expression(fresh_db):
+    fresh_db["t"].create(
+        {"x": str}, defaults={"x": "STRFTIME('%Y-%m-%d', 'NOW')"}
+    )
+    assert "(STRFTIME('%Y-%m-%d', 'NOW'))" in fresh_db["t"].schema
