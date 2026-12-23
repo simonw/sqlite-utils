@@ -644,16 +644,20 @@ def dedupe_keys(
         # No duplicates - the common case
         return keys
     seen: set = set()
+    next_suffix: dict = {}
     result = []
     for key in keys:
         candidate = key
         comparison = normalize(candidate)
         if comparison in seen:
-            for suffix in itertools.count(2):
+            suffix = next_suffix.get(comparison, 2)
+            while True:
                 candidate = f"{key}_{suffix}"
                 comparison = normalize(candidate)
                 if comparison not in taken and comparison not in seen:
                     break
+                suffix += 1
+            next_suffix[normalize(key)] = suffix + 1
         seen.add(comparison)
         result.append(candidate)
     return result

@@ -102,3 +102,22 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+def test_dedupe_keys_generator_and_adversarial_suffixes():
+    # https://github.com/simonw/sqlite-utils/issues/912
+    assert utils.dedupe_keys(key for key in ["id", "id", "id"]) == [
+        "id",
+        "id_2",
+        "id_3",
+    ]
+    keys = ["a"] * 4 + ["a_2", "a_3", "a_5"]
+    assert utils.dedupe_keys(keys) == [
+        "a",
+        "a_4",
+        "a_6",
+        "a_7",
+        "a_2",
+        "a_3",
+        "a_5",
+    ]
