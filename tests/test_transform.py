@@ -1589,3 +1589,39 @@ def test_transform_refuses_to_drop_column_used_by_remaining_check(fresh_db):
     ):
         ranges.transform(drop={"maximum"})
     assert ranges.schema == schema_before
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    (
+        {"types": {"nmae": int}},
+        {"rename": {"nmae": "title"}},
+        {"drop": {"nmae"}},
+        {"not_null": {"nmae"}},
+        {"not_null": {"nmae": False}},
+        {"defaults": {"nmae": "x"}},
+    ),
+)
+def test_transform_unknown_column_error(fresh_db, kwargs):
+    dogs = fresh_db["dogs"]
+    dogs.insert({"id": 1, "name": "Cleo"}, pk="id")
+    schema = dogs.schema
+    with pytest.raises(ValueError, match="nmae"):
+        dogs.transform(**kwargs)
+    assert dogs.schema == schema
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    (
+        {"types": {"id": int}},
+        {"not_null": {"id": False}},
+        {"column_order": ["id", "name"]},
+    ),
+)
+def test_transform_options_can_refer_to_new_primary_key(fresh_db, kwargs):
+    dogs = fresh_db["dogs"]
+    dogs.insert({"name": "Cleo"})
+    dogs.transform(pk="id", **kwargs)
+    assert dogs.pks == ["id"]
+    assert list(dogs.rows) == [{"id": 1, "name": "Cleo"}]

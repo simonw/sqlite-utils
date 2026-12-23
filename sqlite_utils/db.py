@@ -2904,6 +2904,25 @@ class Table(Queryable):
         if column_order is not None:
             column_order = [resolve_casing(c, existing_columns) for c in column_order]
 
+        # pk= can name a new column, which types= and not_null= may refer to
+        known_columns = set(existing_columns)
+        if isinstance(pk, str):
+            known_columns.add(pk)
+        elif pk is not DEFAULT and pk is not None:
+            known_columns.update(cast(list[str], pk))
+        for option, names, allowed in (
+            ("types", types, known_columns),
+            ("rename", rename, set(existing_columns)),
+            ("drop", drop, set(existing_columns)),
+            ("not_null", not_null or (), known_columns),
+        ):
+            unknown = sorted(set(names) - allowed)
+            if unknown:
+                raise ValueError(
+                    f"{option} includes items not in columns "
+                    f"{list(existing_columns)!r}: {unknown!r}"
+                )
+
         try:
             existing_checks = self.checks
             existing_column_comments = parse_column_comments(self.schema)

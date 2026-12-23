@@ -2283,7 +2283,7 @@ The ``transform`` command allows you to apply complex transformations to a table
         --drop column1 \
         --rename column2 column_renamed
 
-Every option for this table (with the exception of ``--pk-none``) can be specified multiple times. The options are as follows:
+Every option for this table (with the exception of ``--pk-none``) can be specified multiple times. The ``--type``, ``--drop``, ``--rename``, ``--not-null``, ``--not-null-false`` and ``--default`` options return an error if the column does not exist. The options are as follows:
 
 ``--type column-name new-type``
     Change the type of the specified column. Valid types are ``integer``, ``text``, ``float``, ``real``, ``blob`` and ``any``. Changing a ``TEXT`` column to ``INTEGER``, ``FLOAT`` or ``REAL`` converts exact empty-string values to ``NULL``.
