@@ -2350,14 +2350,18 @@ def _execute_query(
         if raw:
             row = cursor_or_rows.fetchone()
             data = row[0] if row else None
-            if isinstance(data, bytes):
+            if data is None:
+                pass
+            elif isinstance(data, bytes):
                 sys.stdout.buffer.write(data)
             else:
                 sys.stdout.write(str(data))
         elif raw_lines:
             for row in cursor:
                 data = row[0]
-                if isinstance(data, bytes):
+                if data is None:
+                    sys.stdout.write("\n")
+                elif isinstance(data, bytes):
                     sys.stdout.buffer.write(data + b"\n")
                 else:
                     sys.stdout.write(str(data) + "\n")
