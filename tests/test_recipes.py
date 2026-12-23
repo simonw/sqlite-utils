@@ -148,3 +148,17 @@ def test_jsonsplit_type(fresh_db, type, expected):
 
     fresh_db.table("example").convert("records", fn)
     assert json.loads(fresh_db.table("example").get(1)["records"]) == expected
+
+
+@pytest.mark.parametrize(
+    "recipe", (recipes.parsedate, recipes.parsedatetime)
+)
+@pytest.mark.parametrize("errors", (recipes.IGNORE, recipes.SET_NULL))
+def test_date_recipes_handle_overflow(recipe, errors):
+    # https://github.com/simonw/sqlite-utils/issues/857
+    value = "999999999999999999999999999999-01-01"
+    result = recipe(value, errors=errors)
+    if errors is recipes.IGNORE:
+        assert result == value
+    else:
+        assert result is None
