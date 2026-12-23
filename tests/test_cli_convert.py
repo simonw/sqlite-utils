@@ -741,3 +741,25 @@ def test_convert_callable_reference_with_import(fresh_db_and_path):
     # json.loads returns a dict, which sqlite stores as JSON string
     row = db.table("example").get(1)
     assert row["data"] == '{"name": "test"}'
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        ("'value.upper()'", "HELLO"),
+        ("'return value.upper()'", "HELLO"),
+        ("value.upper()", "HELLO"),
+        # Double quoted string literals are left alone
+        ('"hello"', "hello"),
+    ],
+)
+def test_convert_code_with_windows_single_quotes(fresh_db_and_path, code, expected):
+    db, db_path = fresh_db_and_path
+    db.table("example").insert({"id": 1, "name": "hello"})
+    result = CliRunner().invoke(
+        cli.cli,
+        ["convert", db_path, "example", "name", code],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert db.table("example").get(1)["name"] == expected

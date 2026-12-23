@@ -536,6 +536,21 @@ def _compile_code(
     code: str, imports: Iterable[str], variable: str = "value"
 ) -> Callable[..., Any]:
     globals_dict: dict[str, Any] = {"r": recipes, "recipes": recipes}
+    # cmd.exe and PowerShell pass 'single quoted' arguments through with the
+    # quotes still attached, which would otherwise compile as a string literal
+    stripped = code.strip()
+    if len(stripped) >= 2 and stripped[0] == stripped[-1] == "'":
+        inner = stripped[1:-1]
+        try:
+            compile(
+                "def _fn():\n" + "\n".join("    " + line for line in inner.split("\n")),
+                "<string>",
+                "exec",
+            )
+        except SyntaxError:
+            pass
+        else:
+            code = inner
     # Handle imports first so they're available for all approaches
     for import_ in imports:
         globals_dict[import_.split(".")[0]] = __import__(import_)
