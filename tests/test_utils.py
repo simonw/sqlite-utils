@@ -102,3 +102,10 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+def test_flatten_rejects_duplicate_column_names():
+    with pytest.raises(ValueError, match="duplicate column name"):
+        utils.flatten({"user_id": 7, "user": {"id": 42}})
+    with pytest.raises(ValueError, match="duplicate column name"):
+        utils.flatten({"user": {"id": 42}, "user_id": 7})

@@ -659,13 +659,25 @@ def dedupe_keys(
     return result
 
 
-def _flatten(d: dict[str, Any]) -> Generator[tuple[str, Any], None, None]:
+def _flatten(
+    d: dict[str, Any],
+    prefix: str = "",
+    seen: set[str] | None = None,
+) -> Generator[tuple[str, Any], None, None]:
+    if seen is None:
+        seen = set()
     for key, value in d.items():
+        full_key = prefix + key
         if isinstance(value, dict):
-            for key2, value2 in _flatten(value):
-                yield key + "_" + key2, value2
+            for key2, value2 in _flatten(value, full_key + "_", seen):
+                yield key2, value2
         else:
-            yield key, value
+            if full_key in seen:
+                raise ValueError(
+                    f"Flattening produced duplicate column name: {full_key!r}"
+                )
+            seen.add(full_key)
+            yield full_key, value
 
 
 def flatten(row: dict[str, Any]) -> dict[str, Any]:
