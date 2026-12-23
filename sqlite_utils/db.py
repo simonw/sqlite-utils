@@ -5433,7 +5433,8 @@ class Table(Queryable):
             wheres = [f"{quote_identifier(column)} IS ?" for column in lookup_values]
             rows = list(
                 self.rows_where(
-                    " and ".join(wheres), [value for _, value in lookup_values.items()]
+                    " and ".join(wheres),
+                    [jsonify_if_needed(value) for value in lookup_values.values()],
                 )
             )
             try:

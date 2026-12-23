@@ -1,3 +1,6 @@
+from datetime import datetime
+from uuid import UUID
+
 import pytest
 
 from sqlite_utils.db import Index
@@ -182,3 +185,20 @@ def test_lookup_compound_key_with_null_idempotent(fresh_db):
         {"id": palm_id, "name": "Palm", "type": None},
         {"id": oak_id, "name": "Oak", "type": "Tree"},
     ]
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    (
+        {"value": UUID(int=42)},
+        {"value": datetime(2026, 1, 1, 9, 30)},
+        {"value": datetime(2026, 1, 1, 9, 30), "scope": None},
+    ),
+)
+def test_lookup_idempotent_for_converted_values(fresh_db, lookup):
+    # https://github.com/simonw/sqlite-utils/issues/1044
+    table = fresh_db.table("things")
+    first = table.lookup(lookup)
+    second = table.lookup(lookup)
+    assert first == second
+    assert table.count == 1
