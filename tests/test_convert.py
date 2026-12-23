@@ -1,4 +1,5 @@
 import functools
+import sqlite3
 
 import pytest
 
@@ -177,3 +178,16 @@ def test_convert_repeated_callables_with_same_name(fresh_db):
         "state": "California!",
         "country": "United States?",
     }
+
+
+def test_convert_failure_rolls_back_new_output_column(fresh_db):
+    table = fresh_db["t"]
+    table.insert_all([{"number": "12"}, {"number": "invalid"}])
+    with pytest.raises(sqlite3.OperationalError):
+        table.convert("number", int, output="converted", output_type=int)
+    assert "converted" not in table.columns_dict
+
+    with pytest.raises(sqlite3.OperationalError):
+        with fresh_db.atomic():
+            table.convert("number", int, output="converted", output_type=int)
+    assert "converted" not in table.columns_dict
