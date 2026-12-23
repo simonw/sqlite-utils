@@ -398,9 +398,14 @@ def rows_from_file(
             with buffered:
                 return rows_from_file(buffered, format=Format.JSON)
         else:
-            dialect = csv.Sniffer().sniff(
-                first_bytes.decode(encoding or "utf-8-sig", "ignore")
-            )
+            try:
+                dialect = csv.Sniffer().sniff(
+                    first_bytes.decode(encoding or "utf-8-sig", "ignore"),
+                    delimiters=",;\t|",
+                )
+            except csv.Error:
+                # No common delimiter present: treat as a single-column CSV
+                dialect = csv.excel
             rows, _ = rows_from_file(
                 buffered,
                 format=Format.CSV,
