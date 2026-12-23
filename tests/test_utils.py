@@ -81,6 +81,9 @@ def test_maximize_csv_field_size_limit():
         ({"foo": {"bar": 1}}, {"foo_bar": 1}),
         ({"foo": {"bar": [1, 2, {"baz": 3}]}}, {"foo_bar": [1, 2, {"baz": 3}]}),
         ({"foo": {"bar": 1, "baz": {"three": 3}}}, {"foo_bar": 1, "foo_baz_three": 3}),
+        ({"id": 1, "labels": {}}, {"id": 1, "labels": {}}),
+        ({"a": {"b": {}}}, {"a_b": {}}),
+        ({}, {}),
     ),
 )
 def test_flatten(input, expected):
