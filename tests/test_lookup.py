@@ -182,3 +182,27 @@ def test_lookup_compound_key_with_null_idempotent(fresh_db):
         {"id": palm_id, "name": "Palm", "type": None},
         {"id": oak_id, "name": "Oak", "type": "Tree"},
     ]
+
+
+def test_lookup_ignores_ordinary_index_for_uniqueness(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/914
+    table = fresh_db.table("species").insert_all(
+        [{"id": 1, "name": "Palm"}, {"id": 2, "name": "Oak"}]
+    )
+    table.create_index(["name"])
+    assert table.lookup({"name": "Palm"}) == 1
+    unique_indexes = [index for index in table.indexes if index.unique]
+    assert any(
+        index.columns == ["name"] and not index.partial for index in unique_indexes
+    )
+
+
+def test_lookup_raises_if_non_unique_index_has_duplicates(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/914
+    table = fresh_db.table("species").insert_all(
+        [{"id": 1, "name": "Palm"}, {"id": 2, "name": "Palm"}]
+    )
+    table.create_index(["name"])
+    with pytest.raises(Exception) as ex:
+        table.lookup({"name": "Palm"})
+    assert "UNIQUE constraint failed" in str(ex.value)
