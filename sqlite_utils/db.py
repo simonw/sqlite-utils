@@ -4349,6 +4349,9 @@ class Table(Queryable):
 
         See :ref:`python_api_convert`.
         """
+        if drop and output is None and not multi:
+            raise ValueError("drop=True can only be used with output= or multi=True")
+
         if isinstance(columns, str):
             columns = [columns]
         columns = [resolve_casing(c, self.columns_dict) for c in columns]

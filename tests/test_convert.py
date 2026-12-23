@@ -177,3 +177,11 @@ def test_convert_repeated_callables_with_same_name(fresh_db):
         "state": "California!",
         "country": "United States?",
     }
+
+
+def test_convert_drop_without_output_raises(fresh_db):
+    table = fresh_db["t"]
+    table.insert({"id": 1, "name": "a"}, pk="id")
+    with pytest.raises(ValueError, match="drop=True can only be used with output= or multi=True"):
+        table.convert("name", str.upper, drop=True)
+    assert list(table.rows) == [{"id": 1, "name": "a"}]
