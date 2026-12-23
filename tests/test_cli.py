@@ -1145,6 +1145,25 @@ def test_query_raw_lines(db_path, content, is_binary):
         assert result.output == "\n".join(str(content) for _ in range(3)) + "\n"
 
 
+def test_query_raw_null_output(db_path):
+    result = CliRunner().invoke(cli.cli, [":memory:", "select null", "--raw"])
+    assert result.exit_code == 0
+    assert result.output == ""
+
+    result = CliRunner().invoke(
+        cli.cli, [":memory:", "select 1 where 0", "--raw"]
+    )
+    assert result.exit_code == 0
+    assert result.output == ""
+
+    result = CliRunner().invoke(
+        cli.cli,
+        [":memory:", "select 'a' union all select null union all select 'b'", "--raw-lines"],
+    )
+    assert result.exit_code == 0
+    assert result.output == "a\n\nb\n"
+
+
 def test_query_memory_does_not_create_file(tmpdir):
     owd = os.getcwd()
     try:
