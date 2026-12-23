@@ -1864,3 +1864,12 @@ def test_insert_numpy_booleans(fresh_db, create_first):
         "select enabled, typeof(enabled) from flags order by rowid"
     ).fetchall() == [(1, "integer"), (0, "integer")]
     assert table.count_where("enabled = 1") == 1
+
+
+def test_vacuum_commits_open_transaction(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/479
+    table = fresh_db.table("data").insert({"id": 1})
+    fresh_db.conn.execute("insert into data (id) values (2)")
+    assert fresh_db.conn.in_transaction
+    fresh_db.vacuum()
+    assert [row["id"] for row in table.rows] == [1, 2]

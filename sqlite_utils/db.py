@@ -2037,6 +2037,9 @@ class Database:
 
     def vacuum(self) -> None:
         "Run a SQLite ``VACUUM`` against the database."
+        if self.conn.in_transaction:
+            # VACUUM cannot run inside a transaction; commit pending work first.
+            self.conn.commit()
         self.execute("VACUUM;")
 
     def analyze(self, name: str | None = None) -> None:
