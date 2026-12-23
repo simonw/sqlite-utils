@@ -4539,23 +4539,26 @@ class Table(Queryable):
                 values.append(record_values)
         else:
             # Dict mode: original logic
+            column_indexes = {column: index for index, column in enumerate(all_columns)}
             for record in chunk:
-                record_values = []
-                for key in all_columns:
-                    value = jsonify_if_needed(
-                        record.get(
-                            key,
-                            (
-                                None
-                                if key != hash_id
-                                else hash_record(record, hash_id_columns)
-                            ),
-                        )
-                    )
+                record_values = [None] * len(all_columns)
+                for key, value in record.items():
+                    index = column_indexes.get(key)
+                    if index is None:
+                        continue
+                    value = jsonify_if_needed(value)
                     if key in extracts and value is not None:
-                        extract_table = extracts[key]
-                        value = self.db.table(extract_table).lookup({"value": value})
-                    record_values.append(value)
+                        value = self.db.table(extracts[key]).lookup({"value": value})
+                    record_values[index] = value
+                if hash_id is not None and hash_id not in record:
+                    hash_index = column_indexes.get(hash_id)
+                    if hash_index is not None:
+                        value = jsonify_if_needed(hash_record(record, hash_id_columns))
+                        if hash_id in extracts and value is not None:
+                            value = self.db.table(extracts[hash_id]).lookup(
+                                {"value": value}
+                            )
+                        record_values[hash_index] = value
                 values.append(record_values)
 
         columns_sql = ", ".join(quote_identifier(c) for c in all_columns)
@@ -5121,10 +5124,12 @@ class Table(Queryable):
                         raise invalid_pk_error
             else:
                 if not list_mode:
+                    all_columns_set = set(all_columns)
                     for record in cast(list[dict[str, Any]], chunk):
-                        all_columns += [
-                            column for column in record if column not in all_columns
-                        ]
+                        for column in record:
+                            if column not in all_columns_set:
+                                all_columns_set.add(column)
+                                all_columns.append(column)
 
             first = False
 
