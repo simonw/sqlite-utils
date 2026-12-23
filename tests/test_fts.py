@@ -925,3 +925,13 @@ def test_enable_fts_cli_on_view_errors(tmpdir):
     result = CliRunner().invoke(cli_module.cli, ["enable-fts", db_path, "v", "text"])
     assert result.exit_code == 1
     assert result.output.strip() == "Error: Table v is actually a view"
+
+
+@pytest.mark.parametrize("table_name", ("Original", "ORIGINAL"))
+@pytest.mark.parametrize("fts_version", (4, 5))
+def test_search_table_named_original_any_case(fresh_db, table_name, fts_version):
+    # https://github.com/simonw/sqlite-utils/issues/1014
+    table = fresh_db.table(table_name)
+    table.insert({"text": "hello world"})
+    table.enable_fts(["text"], fts_version=f"FTS{fts_version}")
+    assert [row["text"] for row in table.search("hello")] == ["hello world"]
