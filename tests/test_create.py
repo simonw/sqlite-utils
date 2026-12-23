@@ -561,6 +561,49 @@ def test_index_foreign_keys_if_index_name_is_already_used(fresh_db):
     }
 
 
+def test_index_foreign_keys_ignores_partial_index():
+    # https://github.com/simonw/sqlite-utils/issues/1110
+    db = Database(memory=True)
+    db.executescript("""
+        create table p(id primary key);
+        create table c(pid references p(id), active);
+        create index active_only on c(pid) where active=1;
+        """)
+    db.index_foreign_keys()
+    assert {(idx.name, tuple(idx.columns), idx.partial) for idx in db["c"].indexes} == {
+        ("active_only", ("pid",), 1),
+        ("idx_c_pid", ("pid",), 0),
+    }
+
+
+def test_index_foreign_keys_respects_prefix_covering_index():
+    db = Database(memory=True)
+    db.executescript("""
+        create table p(id primary key);
+        create table c(pid references p(id), active);
+        create index cov on c(pid, active);
+        """)
+    db.index_foreign_keys()
+    assert [(idx.name, tuple(idx.columns)) for idx in db["c"].indexes] == [
+        ("cov", ("pid", "active"))
+    ]
+
+
+def test_index_foreign_keys_longer_foreign_key_first():
+    db = Database(memory=True)
+    db.executescript("""
+        create table p(id integer primary key, x integer, unique(id, x));
+        create table c(
+            a integer,
+            b integer,
+            foreign key (a) references p(id),
+            foreign key (a, b) references p(id, x)
+        );
+        """)
+    db.index_foreign_keys()
+    assert [tuple(idx.columns) for idx in db["c"].indexes] == [("a", "b")]
+
+
 @pytest.mark.parametrize(
     "extra_data,expected_new_columns",
     [
