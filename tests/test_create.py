@@ -1864,3 +1864,10 @@ def test_insert_numpy_booleans(fresh_db, create_first):
         "select enabled, typeof(enabled) from flags order by rowid"
     ).fetchall() == [(1, "integer"), (0, "integer")]
     assert table.count_where("enabled = 1") == 1
+
+
+def test_create_index_generated_name_accepts_iterator(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/933
+    table = fresh_db.table("docs").insert({"a": "x", "b": "y"})
+    table.create_index(iter(["a", "b"]))
+    assert [index.columns for index in table.indexes] == [["a", "b"]]
