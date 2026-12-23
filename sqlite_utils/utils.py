@@ -661,7 +661,7 @@ def dedupe_keys(
 
 def _flatten(d: dict[str, Any]) -> Generator[tuple[str, Any], None, None]:
     for key, value in d.items():
-        if isinstance(value, dict):
+        if isinstance(value, dict) and value:
             for key2, value2 in _flatten(value):
                 yield key + "_" + key2, value2
         else:

@@ -62,6 +62,19 @@ def test_insert_json_flatten(tmpdir):
     assert list(Database(db_path).query("select * from items")) == [{"nested_data": 4}]
 
 
+def test_insert_json_flatten_empty_object(tmpdir):
+    db_path = str(tmpdir / "flat.db")
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "items", "-", "--flatten"],
+        input=json.dumps({"id": 1, "labels": {}}),
+    )
+    assert result.exit_code == 0
+    assert list(Database(db_path).query("select * from items")) == [
+        {"id": 1, "labels": "{}"}
+    ]
+
+
 def test_insert_json_flatten_nl(tmpdir):
     db_path = str(tmpdir / "flat.db")
     result = CliRunner().invoke(
