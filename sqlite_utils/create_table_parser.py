@@ -54,6 +54,8 @@ class Unique:
 class Generated:
     expression: str
     stored: bool = False
+    # Declared type, "" if there was none, None to use the column's Python type
+    type: str | None = None
 
 
 class ParseError(ValueError):

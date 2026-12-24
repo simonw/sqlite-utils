@@ -1658,3 +1658,41 @@ def test_transform_refuses_to_drop_column_used_by_generated_column(lines):
     ):
         lines.transform(drop={"qty"})
     assert lines.schema == schema_before
+
+
+@pytest.mark.parametrize(
+    "declared_type,expected",
+    [("", 15), ("NUMERIC", 15), ("DECIMAL(10, 2)", 15), ("TEXT", "15")],
+)
+def test_transform_keeps_declared_type_of_generated_column(
+    fresh_db, declared_type, expected
+):
+    if sqlite3.sqlite_version_info < (3, 31, 0):
+        pytest.skip("Generated columns require SQLite 3.31.0")
+    fresh_db.execute(f"""
+        CREATE TABLE lines (
+            price INTEGER,
+            qty INTEGER,
+            total {declared_type} AS (price * qty),
+            note TEXT
+        )
+    """)
+    lines = fresh_db.table("lines")
+    lines.insert({"price": 5, "qty": 3})
+    lines.transform(rename={"note": "comment"})
+    total = fresh_db.execute("select total from lines").fetchone()[0]
+    assert (total, type(total)) == (expected, type(expected))
+    # An explicit type should still be used
+    lines.transform(types={"total": str})
+    assert fresh_db.execute("select total from lines").fetchone()[0] == "15"
+
+
+def test_transform_generated_column_to_strict(fresh_db):
+    if not fresh_db.supports_strict:
+        pytest.skip("Requires STRICT tables")
+    fresh_db.execute("CREATE TABLE t (a INTEGER, b NUMERIC AS (a * 2))")
+    table = fresh_db.table("t")
+    table.insert({"a": 1})
+    table.transform(strict=True)
+    assert table.strict
+    assert list(table.rows) == [{"a": 1, "b": 2}]

@@ -1671,9 +1671,12 @@ class Database:
             # Refs https://github.com/simonw/sqlite-utils/issues/644
             if strict and column_type_str == "FLOAT":
                 column_type_str = "REAL"
-            column_definition = "   {} {column_type}{column_extras}".format(
+            generated = generated_columns.get(column_name)
+            if generated is not None and generated.type is not None:
+                column_type_str = generated.type
+            column_definition = "   {}{column_type}{column_extras}".format(
                 quote_identifier(column_name),
-                column_type=column_type_str,
+                column_type=f" {column_type_str}" if column_type_str else "",
                 column_extras=(
                     (" " + " ".join(column_extras)) if column_extras else ""
                 ),
@@ -2969,6 +2972,8 @@ class Table(Queryable):
                 )
             )
 
+        declared_types = {column.name: column.type for column in all_columns}
+        converting_to_strict = bool(strict) and not self.strict
         create_table_generated: dict[str, Generated] = {}
         for column, generated in existing_generated.items():
             if column in drop:
@@ -2982,6 +2987,13 @@ class Table(Queryable):
             create_table_generated[rename.get(column) or column] = Generated(
                 rewrite_check_expression(generated.expression, rename),
                 stored=generated.stored,
+                # Keep the declared type exactly, since it affects the values.
+                # STRICT tables only allow some types, so those are mapped.
+                type=(
+                    None
+                    if column in types or converting_to_strict
+                    else declared_types[column]
+                ),
             )
 
         create_table_uniques: list[Unique] = []
