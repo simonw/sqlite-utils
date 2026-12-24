@@ -1289,6 +1289,8 @@ For a live stream, use ``--batch-size 1`` if other processes need to see each ro
 
     tail -n 0 -f trace.jsonl | sqlite-utils insert traces.db events - --nl --batch-size 1
 
+If ``events`` does not exist, the first event read determines its columns. The command stops if a later event introduces a new field. If you expect additional fields, create the table with all expected columns first, or pass ``--alter`` to :ref:`add new columns as they appear <cli_add_column_alter>`.
+
 Once the producer writes and flushes a complete line, another connection can read that row without waiting for the stream to close. For a finished file, larger batches avoid the overhead of committing every row.
 
 If you are processing data using ``jq`` you can use the ``jq -c`` option to output valid newline-delimited JSON.
