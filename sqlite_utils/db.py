@@ -4764,6 +4764,7 @@ class Table(Queryable):
         ignore,
         list_mode=False,
         required_columns=None,
+        split_from=None,
     ) -> sqlite3.Cursor | None:
         queries_and_params = self.build_insert_queries_and_params(
             extracts,
@@ -4790,6 +4791,9 @@ class Table(Queryable):
                     if alter and (" column" in e.args[0]):
                         # Attempt to add any missing columns, then try again
                         self.add_missing_columns(chunk)
+                        if split_from is not None:
+                            # The query uses the columns of the rest of the batch too
+                            self.add_missing_columns(split_from)
                         result = self.db.execute(query, params)
                     elif e.args[0] == "too many SQL variables":
                         first_half = chunk[: len(chunk) // 2]
@@ -4811,6 +4815,7 @@ class Table(Queryable):
                             ignore,
                             list_mode,
                             required_columns,
+                            split_from or chunk,
                         )
 
                         result = self.insert_chunk(
@@ -4829,6 +4834,7 @@ class Table(Queryable):
                             ignore,
                             list_mode,
                             required_columns,
+                            split_from or chunk,
                         )
 
                     else:
