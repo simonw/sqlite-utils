@@ -4792,6 +4792,14 @@ class Table(Queryable):
                         self.add_missing_columns(chunk)
                         result = self.db.execute(query, params)
                     elif e.args[0] == "too many SQL variables":
+                        if alter:
+                            # When splitting due to variable count, add ALL missing
+                            # columns from the whole chunk first.  Each sub-batch still
+                            # uses the full all_columns list, so columns from the second
+                            # half would be missing from the table when the first half
+                            # is inserted if we only called add_missing_columns per
+                            # sub-batch. (#1142)
+                            self.add_missing_columns(chunk)
                         first_half = chunk[: len(chunk) // 2]
                         second_half = chunk[len(chunk) // 2 :]
 
