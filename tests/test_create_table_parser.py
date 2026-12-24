@@ -7,6 +7,7 @@ from hypothesis import given
 from sqlite_utils.create_table_parser import (
     Check,
     ColumnComments,
+    Generated,
     ParseError,
     Unique,
     UniqueColumn,
@@ -14,6 +15,7 @@ from sqlite_utils.create_table_parser import (
     parse_checks,
     parse_column_collations,
     parse_column_comments,
+    parse_generated_columns,
     parse_uniques,
 )
 
@@ -272,3 +274,31 @@ def test_check_like_text_inside_strings_is_opaque(value):
     assert len(checks) == 1
     assert checks[0].column == "value"
     assert checks[0].check == f"value != '{value}'"
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        ("CREATE TABLE t(id INTEGER, name TEXT)", {}),
+        (
+            "CREATE TABLE t(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) STORED)",
+            {"b": Generated("a * 2", stored=True)},
+        ),
+        (
+            "CREATE TABLE t(a INTEGER, [b c] AS (a + 1) VIRTUAL, d AS (a) NOT NULL)",
+            {"b c": Generated("a + 1"), "d": Generated("a")},
+        ),
+        (
+            "CREATE TABLE t(a TEXT, b TEXT AS (CAST(a AS INTEGER) || ') STORED'))",
+            {"b": Generated("CAST(a AS INTEGER) || ') STORED'")},
+        ),
+        (
+            "CREATE TABLE t(a TEXT DEFAULT (CAST(1 AS TEXT)), "
+            "CHECK (CAST(a AS INTEGER) > 0))",
+            {},
+        ),
+        ("CREATE TABLE t AS SELECT 1 AS a", {}),
+    ],
+)
+def test_parse_generated_columns(sql, expected):
+    assert parse_generated_columns(sql) == expected
