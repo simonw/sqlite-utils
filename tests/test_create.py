@@ -958,6 +958,20 @@ def test_insert_thousands_adds_extra_columns_after_first_100_with_alter(fresh_db
     assert rows == [{"i": 101, "word": None, "extra": "Should trigger ALTER"}]
 
 
+def test_alter_adds_columns_from_every_part_of_a_split_batch(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/1142
+    # Too low for all of the rows at once, so the batch is inserted in two halves
+    fresh_db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 5)
+    table = fresh_db.table("test", pk="id")
+    table.insert({"id": 1})
+    table.insert_all([{"id": 2, "a": "A"}, {"id": 3, "b": "B"}], alter=True)
+    assert list(table.rows) == [
+        {"id": 1, "a": None, "b": None},
+        {"id": 2, "a": "A", "b": None},
+        {"id": 3, "a": None, "b": "B"},
+    ]
+
+
 @pytest.mark.parametrize("num_rows", (0, 1, 2, 3, 10))
 def test_insert_all_pk_not_in_records_raises(fresh_db, num_rows):
     # https://github.com/simonw/sqlite-utils/issues/732
