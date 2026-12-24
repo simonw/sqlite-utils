@@ -1283,6 +1283,14 @@ You can also import newline-delimited JSON (see `JSON Lines <https://jsonlines.o
 
 Newline-delimited JSON consists of full JSON objects separated by newlines.
 
+For a live stream, use ``--batch-size 1`` if other processes need to see each row as it arrives. For example, to import only new events appended to an existing ``trace.jsonl`` file:
+
+.. code-block:: bash
+
+    tail -n 0 -f trace.jsonl | sqlite-utils insert traces.db events - --nl --batch-size 1
+
+Once the producer writes and flushes a complete line, another connection can read that row without waiting for the stream to close. For a finished file, larger batches avoid the overhead of committing every row.
+
 If you are processing data using ``jq`` you can use the ``jq -c`` option to output valid newline-delimited JSON.
 
 Since `Datasette <https://datasette.io/>`__ can export newline-delimited JSON, you can combine the Datasette and ``sqlite-utils`` like so:
