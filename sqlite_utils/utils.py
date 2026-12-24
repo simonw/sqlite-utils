@@ -462,6 +462,16 @@ class TypeTracker:
         return {key: tracker.guessed_type for key, tracker in self.trackers.items()}
 
 
+def _is_too_big_for_sqlite(value: object) -> bool:
+    "Is this a string holding an integer outside SQLite's signed 64-bit range?"
+    if not isinstance(value, str):
+        return False
+    try:
+        return not -(2**63) <= int(value) < 2**63
+    except ValueError:
+        return False
+
+
 class ValueTracker:
     couldbe: dict[str, Callable[[object], bool]]
 
@@ -475,6 +485,8 @@ class ValueTracker:
         ]
 
     def test_integer(self, value: object) -> bool:
+        if _is_too_big_for_sqlite(value):
+            return False
         try:
             int(cast(Any, value))
             return True
@@ -482,6 +494,8 @@ class ValueTracker:
             return False
 
     def test_float(self, value: object) -> bool:
+        if _is_too_big_for_sqlite(value):
+            return False
         try:
             float(cast(Any, value))
             return True
