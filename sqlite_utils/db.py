@@ -3990,18 +3990,27 @@ class Table(Queryable):
             SELECT name FROM sqlite_master
                 WHERE type = 'trigger'
                 AND (
-                    instr(lower(sql), lower(:insert_quoted)) > 0
+                    (
+                        instr(lower(sql), lower(:insert_quoted)) > 0
+                        AND instr(lower(sql), lower(:insert_quoted_escaped)) = 0
+                    )
                     OR instr(lower(sql), lower(:insert_bracket)) > 0
-                    OR instr(lower(sql), lower(:delete_quoted)) > 0
+                    OR (
+                        instr(lower(sql), lower(:delete_quoted)) > 0
+                        AND instr(lower(sql), lower(:delete_quoted_escaped)) = 0
+                    )
                     OR instr(lower(sql), lower(:delete_bracket)) > 0
                 )
         """).strip()
         quoted = quote_identifier(fts_table)
         bracketed = f"[{fts_table}]"
+        # A quote followed by another quote is escaped, not the end of the name.
         patterns = {
             "insert_quoted": f" INSERT INTO {quoted}",
+            "insert_quoted_escaped": f' INSERT INTO {quoted}"',
             "insert_bracket": f" INSERT INTO {bracketed}",
             "delete_quoted": f" DELETE FROM {quoted}",
+            "delete_quoted_escaped": f' DELETE FROM {quoted}"',
             "delete_bracket": f" DELETE FROM {bracketed}",
         }
         trigger_names = []
