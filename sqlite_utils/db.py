@@ -4792,6 +4792,12 @@ class Table(Queryable):
                         self.add_missing_columns(chunk)
                         result = self.db.execute(query, params)
                     elif e.args[0] == "too many SQL variables":
+                        # Add the columns for the whole chunk before splitting:
+                        # each half is inserted with every column in the batch,
+                        # so a half that carries only some of the new columns
+                        # would otherwise fail on the ones it does not have.
+                        if alter:
+                            self.add_missing_columns(chunk)
                         first_half = chunk[: len(chunk) // 2]
                         second_half = chunk[len(chunk) // 2 :]
 
