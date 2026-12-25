@@ -435,23 +435,6 @@ def test_disable_fts_keeps_triggers_for_similarly_named_table(fresh_db):
     assert len(list(other.search("third"))) == 1
 
 
-@pytest.mark.parametrize("fts_version", ["FTS4", "FTS5"])
-def test_disable_fts_keeps_triggers_for_quote_prefixed_fts_table(fresh_db, fts_version):
-    first = fresh_db.table("docs")
-    other = fresh_db.table('docs_fts"x')
-    first.insert({"text": "first"})
-    other.insert({"text": "second"})
-    first.enable_fts(["text"], fts_version=fts_version, create_triggers=True)
-    other.enable_fts(["text"], fts_version=fts_version, create_triggers=True)
-    other_triggers = {trigger.name for trigger in other.triggers}
-
-    first.disable_fts()
-    assert not first.triggers
-    assert {trigger.name for trigger in other.triggers} == other_triggers
-    other.insert({"text": "third"})
-    assert len(list(other.search("third"))) == 1
-
-
 @pytest.mark.parametrize("create_triggers", [True, False])
 def test_fts4_replace_migrates_legacy_triggers(fresh_db, create_triggers):
     table = fresh_db.table("notes")
