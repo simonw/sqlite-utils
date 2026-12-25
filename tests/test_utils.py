@@ -102,3 +102,10 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+def test_flatten_duplicate_key():
+    with pytest.raises(ValueError, match="duplicate key: 'a_b'"):
+        utils.flatten({"a": {"b": 1}, "a_b": 2})
+    with pytest.raises(ValueError, match="duplicate key: 'a_b_c'"):
+        utils.flatten({"a": {"b_c": 1}, "a_b": {"c": 2}})
