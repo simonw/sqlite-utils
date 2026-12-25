@@ -958,6 +958,19 @@ def test_insert_thousands_adds_extra_columns_after_first_100_with_alter(fresh_db
     assert rows == [{"i": 101, "word": None, "extra": "Should trigger ALTER"}]
 
 
+def test_insert_all_alter_splits_wide_batch_under_variable_limit(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/1142
+    # A batch whose records carry 400 distinct columns needs more variables
+    # than SQLite allows, so it is split - each half still names every column
+    # in the batch, including the ones only the other half carries.
+    fresh_db.table("events").insert_all(
+        [{f"key_{i}": i} for i in range(400)], alter=True
+    )
+    table = fresh_db.table("events")
+    assert table.count == 400
+    assert len(table.columns) == 400
+
+
 @pytest.mark.parametrize("num_rows", (0, 1, 2, 3, 10))
 def test_insert_all_pk_not_in_records_raises(fresh_db, num_rows):
     # https://github.com/simonw/sqlite-utils/issues/732
