@@ -102,3 +102,20 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("9223372036854775807", "integer"),
+        ("-9223372036854775808", "integer"),
+        ("9223372036854775808", "text"),
+        ("-9223372036854775809", "text"),
+        ("12345678901234567890", "text"),
+    ],
+)
+def test_type_tracker_integers_too_big_for_sqlite(value, expected):
+    # Converting these to integer or float would silently round them
+    tracker = utils.TypeTracker()
+    list(tracker.wrap([{"id": "1"}, {"id": value}]))
+    assert tracker.types == {"id": expected}
