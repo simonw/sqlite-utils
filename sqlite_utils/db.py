@@ -4560,7 +4560,7 @@ class Table(Queryable):
 
         columns_sql = ", ".join(quote_identifier(c) for c in all_columns)
         placeholder_expr = ", ".join(conversions.get(c, "?") for c in all_columns)
-        row_placeholders_sql = ", ".join(f"({placeholder_expr})" for _ in values)
+        row_placeholders_sql = ", ".join([f"({placeholder_expr})"] * len(values))
         flat_params = list(itertools.chain.from_iterable(values))
 
         # replace=True mean INSERT OR REPLACE INTO
@@ -5779,6 +5779,9 @@ class View(Queryable):
 
 
 def jsonify_if_needed(value: object) -> object:
+    value_type = type(value)
+    if value_type is str or value_type is int or value_type is float or value is None:
+        return value
     if isinstance(value, decimal.Decimal):
         return float(value)
     if np is not None and isinstance(value, (np.integer, np.floating, np.bool_)):

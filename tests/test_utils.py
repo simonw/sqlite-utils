@@ -102,3 +102,50 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+def test_type_tracker_instantiates_value_tracker_once_per_column(monkeypatch):
+    created = 0
+    orig_init = utils.ValueTracker.__init__
+
+    def counting_init(self):
+        nonlocal created
+        created += 1
+        orig_init(self)
+
+    monkeypatch.setattr(utils.ValueTracker, "__init__", counting_init)
+    tracker = utils.TypeTracker()
+    rows = [{"id": str(i), "name": f"row {i}", "score": f"{i}.5"} for i in range(50)]
+    assert list(tracker.wrap(rows)) == rows
+    assert created == 3
+    assert tracker.types == {"id": "integer", "name": "text", "score": "float"}
+
+
+def test_jsonify_if_needed_primitives_and_subclasses():
+    import datetime
+    import decimal
+    import enum
+    import uuid
+    from sqlite_utils.db import jsonify_if_needed
+
+    class CustomStr(str):
+        pass
+
+    class Priority(enum.IntEnum):
+        HIGH = 1
+
+    assert jsonify_if_needed("abc") == "abc"
+    assert jsonify_if_needed(42) == 42
+    assert jsonify_if_needed(3.5) == 3.5
+    assert jsonify_if_needed(None) is None
+    assert jsonify_if_needed(True) is True
+    assert jsonify_if_needed(CustomStr("x")) == "x"
+    assert jsonify_if_needed(Priority.HIGH) == 1
+    assert jsonify_if_needed(decimal.Decimal("1.25")) == 1.25
+    assert jsonify_if_needed({"a": 1}) == '{"a": 1}'
+    assert jsonify_if_needed([1, 2]) == "[1, 2]"
+    assert jsonify_if_needed((1, 2)) == "[1, 2]"
+    assert jsonify_if_needed(datetime.date(2026, 1, 2)) == "2026-01-02"
+    assert jsonify_if_needed(datetime.timedelta(seconds=5)) == "0:00:05"
+    u = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    assert jsonify_if_needed(u) == "12345678-1234-5678-1234-567812345678"
