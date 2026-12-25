@@ -431,3 +431,49 @@ def test_extract_strict_any_rejects_non_strict_lookup(fresh_db):
         "text",
         "000123",
     )
+
+
+@pytest.mark.parametrize("existing_lookup", (None, "value", "value blob"))
+def test_extract_untyped_column_with_numbers(fresh_db, existing_lookup):
+    fresh_db.execute("create table items (id integer primary key, value)")
+    fresh_db.execute("insert into items values (1, 5), (2, 1.5), (3, '5'), (4, null)")
+    if existing_lookup:
+        fresh_db.execute(
+            f"create table lookup (id integer primary key, {existing_lookup})"
+        )
+
+    fresh_db["items"].extract("value", table="lookup")
+
+    assert (
+        fresh_db.execute("""
+        select items.id, lookup.value, typeof(lookup.value)
+        from items left join lookup on items.lookup_id = lookup.id
+        order by items.id
+        """).fetchall()
+        == [
+            (1, 5, "integer"),
+            (2, 1.5, "real"),
+            (3, "5", "text"),
+            (4, None, "null"),
+        ]
+    )
+
+
+def test_extract_untyped_column_with_only_text_creates_text_column(fresh_db):
+    fresh_db.execute("create table items (value)")
+    fresh_db.execute("insert into items values ('a')")
+
+    fresh_db["items"].extract("value", table="lookup")
+
+    assert fresh_db["lookup"].columns_dict == {"id": int, "value": str}
+
+
+def test_extract_untyped_numbers_refuses_existing_text_lookup(fresh_db):
+    fresh_db.execute("create table items (value)")
+    fresh_db.execute("insert into items values (5)")
+    fresh_db.execute("create table lookup (id integer primary key, value text)")
+
+    with pytest.raises(InvalidColumns):
+        fresh_db["items"].extract("value", table="lookup")
+
+    assert fresh_db.execute("select value from items").fetchall() == [(5,)]
