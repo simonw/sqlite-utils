@@ -3362,6 +3362,24 @@ class Table(Queryable):
                 for col, typ in self.columns_dict.items()
                 if col in columns
             }
+            # A column with no declared type stores numbers unchanged, but a
+            # TEXT lookup column would convert them and they would no longer match
+            lookup_types = {c.name: c.type.upper() for c in lookup_table.columns}
+            for column in self.columns:
+                if column.name not in columns or column.type:
+                    continue
+                name = rename.get(column.name) or column.name
+                if lookup_types.get(name) == "":
+                    continue
+                if (
+                    lookup_types.get(name) == "BLOB"
+                    or self.db.execute(
+                        "SELECT 1 FROM {} WHERE typeof({}) IN ('integer', 'real') LIMIT 1".format(
+                            quote_identifier(self.name), quote_identifier(column.name)
+                        )
+                    ).fetchone()
+                ):
+                    lookup_columns_definition[name] = bytes
             if lookup_table.exists():
                 if (
                     self.strict
