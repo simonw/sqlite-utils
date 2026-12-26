@@ -1068,6 +1068,9 @@ class Database:
         return " ".join(f'"{bit}"' if not bit.startswith('"') else bit for bit in bits)
 
     def quote_default_value(self, value: str) -> str:
+        if isinstance(value, _LiteralDefault):
+            return value
+
         if any(
             [
                 str(value).startswith("'") and str(value).endswith("'"),
@@ -3132,7 +3135,11 @@ class Table(Queryable):
             )
         # defaults=
         create_table_defaults = {
-            (rename.get(c.name) or c.name): c.default_value
+            (rename.get(c.name) or c.name): (
+                _LiteralDefault(c.default_value)
+                if _BLOB_OR_HEX_LITERAL_RE.fullmatch(c.default_value)
+                else c.default_value
+            )
             for c in self.columns
             if c.default_value is not None and c.name not in drop
         }
@@ -5802,6 +5809,13 @@ def resolve_extracts(
     if isinstance(extracts, (list, tuple)):
         extracts = {item: item for item in extracts}
     return extracts
+
+
+class _LiteralDefault(str):
+    "A default copied from an existing schema that must not be quoted as a string"
+
+
+_BLOB_OR_HEX_LITERAL_RE = re.compile(r"x'[0-9a-f]*'|[+-]?\s*0x[0-9a-f]+", re.IGNORECASE)
 
 
 def _decode_default_value(value: str) -> object:
