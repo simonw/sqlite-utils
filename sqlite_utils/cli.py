@@ -2352,13 +2352,15 @@ def _execute_query(
             data = row[0] if row else None
             if isinstance(data, bytes):
                 sys.stdout.buffer.write(data)
-            else:
+            elif data is not None:
                 sys.stdout.write(str(data))
         elif raw_lines:
             for row in cursor:
                 data = row[0]
                 if isinstance(data, bytes):
                     sys.stdout.buffer.write(data + b"\n")
+                elif data is None:
+                    sys.stdout.write("\n")
                 else:
                     sys.stdout.write(str(data) + "\n")
         elif fmt or table:
