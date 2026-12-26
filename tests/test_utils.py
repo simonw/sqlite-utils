@@ -88,6 +88,18 @@ def test_flatten(input, expected):
 
 
 @pytest.mark.parametrize(
+    "input",
+    (
+        {"user_id": 7, "user": {"id": 42}},
+        {"user": {"id": 42}, "user_id": 7},
+    ),
+)
+def test_flatten_duplicate_column_raises(input):
+    with pytest.raises(ValueError, match="user_id"):
+        utils.flatten(input)
+
+
+@pytest.mark.parametrize(
     "input,expected",
     (
         ([], []),

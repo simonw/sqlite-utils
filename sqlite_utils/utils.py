@@ -674,7 +674,12 @@ def flatten(row: dict[str, Any]) -> dict[str, Any]:
 
     :param row: A Python dictionary, optionally with nested dictionaries
     """
-    return dict(_flatten(row))
+    result: dict[str, Any] = {}
+    for key, value in _flatten(row):
+        if key in result:
+            raise ValueError(f"Flattening produced duplicate column name {key!r}")
+        result[key] = value
+    return result
 
 
 def _register_db_for_cleanup(db):

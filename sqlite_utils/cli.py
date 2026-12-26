@@ -1329,7 +1329,7 @@ def insert_upsert_implementation(
                     f"Invalid JSON - use --csv for CSV or --tsv for TSV files\n\nJSON error: {ex}"
                 )
             if flatten:
-                docs = (_flatten(doc) for doc in docs)
+                docs = _flatten_rows_or_exit(docs)
 
         if stop_after is not None:
             docs = itertools.islice(docs, stop_after)
@@ -2252,7 +2252,7 @@ def memory(
                 tracker = TypeTracker()
                 rows = tracker.wrap(rows)
             if flatten:
-                rows = (_flatten(row) for row in rows)
+                rows = _flatten_rows_or_exit(rows)
 
             db.table(file_table).insert_all(rows, alter=True)
             if tracker is not None and db.table(file_table).exists():
@@ -2317,6 +2317,14 @@ def memory(
         json_cols,
         ascii_,
     )
+
+
+def _flatten_rows_or_exit(rows):
+    for row in rows:
+        try:
+            yield _flatten(row)
+        except ValueError as ex:
+            raise click.ClickException(str(ex)) from ex
 
 
 def _execute_query(

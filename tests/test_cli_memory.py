@@ -406,3 +406,13 @@ def test_memory_return_db(tmpdir):
         db = ctx.invoke(cli.commands["memory"], paths=(path,), return_db=True)
 
     assert db.table_names() == ["dogs"]
+
+
+def test_memory_flatten_duplicate_column_error():
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", "select * from stdin", "--flatten"],
+        input=json.dumps({"user_id": 7, "user": {"id": 42}}),
+    )
+    assert result.exit_code != 0
+    assert "user_id" in result.output
