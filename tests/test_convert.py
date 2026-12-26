@@ -177,3 +177,34 @@ def test_convert_repeated_callables_with_same_name(fresh_db):
         "state": "California!",
         "country": "United States?",
     }
+
+
+def test_convert_failure_rolls_back_new_output_column(fresh_db):
+    table = fresh_db.table("items")
+    table.insert_all([{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id")
+
+    with pytest.raises(Exception):
+        table.convert("number", int, output="converted", output_type=int, drop=True)
+
+    assert "converted" not in table.columns_dict
+    assert list(table.rows) == [
+        {"id": 1, "number": "12"},
+        {"id": 2, "number": "invalid"},
+    ]
+
+
+def test_convert_failure_rolls_back_new_output_column_in_outer_transaction(fresh_db):
+    table = fresh_db.table("items")
+    table.insert_all([{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id")
+
+    with fresh_db.atomic():
+        table.insert({"id": 3, "number": "99"})
+        with pytest.raises(Exception):
+            table.convert("number", int, output="converted", output_type=int, drop=True)
+
+    assert "converted" not in table.columns_dict
+    assert list(table.rows) == [
+        {"id": 1, "number": "12"},
+        {"id": 2, "number": "invalid"},
+        {"id": 3, "number": "99"},
+    ]

@@ -4363,12 +4363,12 @@ class Table(Queryable):
                 show_progress=show_progress,
             )
 
+        needs_output_column = False
         if output is not None:
             if len(columns) != 1:
                 raise ValueError("output= can only be used with a single column")
             output = resolve_casing(output, self.columns_dict)
-            if output not in self.columns_dict:
-                self.add_column(output, output_type or "text")
+            needs_output_column = output not in self.columns_dict
 
         todo_count = self.count_where(where, where_args) * len(columns)
         with progressbar(length=todo_count, silent=not show_progress) as bar:
@@ -4395,6 +4395,8 @@ class Table(Queryable):
                 where=f" where {where}" if where is not None else "",
             )
             with self.db.atomic():
+                if needs_output_column and output is not None:
+                    self.add_column(output, output_type or "text")
                 self.db.execute(sql, where_args or [])
                 if drop:
                     self.transform(drop=columns)
