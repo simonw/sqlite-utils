@@ -335,6 +335,47 @@ def test_transform_add_not_null_with_rename(fresh_db, not_null):
     )
 
 
+@pytest.mark.parametrize(
+    "column_type,default,expected",
+    (
+        ("BLOB", "x'00ff'", b"\x00\xff"),
+        ("BLOB", "X'41'", b"A"),
+        ("BLOB", "x''", b""),
+        ("INTEGER", "0x10", 16),
+        ("INTEGER", "+0x10", 16),
+        ("INTEGER", "-0X1f", -31),
+        ("INTEGER", "- 0x10", -16),
+        ("INTEGER", "0xFFFFFFFFFFFFFFFF", -1),
+        ("INTEGER", "0x00000000000000000010", 16),
+        # A BLOB column would store a quoted number as text
+        ("BLOB", "0x10", 16),
+    ),
+)
+def test_transform_preserves_blob_and_hex_defaults(
+    fresh_db, column_type, default, expected
+):
+    fresh_db.execute(
+        f"CREATE TABLE t (id INTEGER PRIMARY KEY, v {column_type} DEFAULT {default})"
+    )
+    table = fresh_db.table("t")
+    table.insert({"id": 1})
+    # The second transform() reads back the default written by the first
+    table.transform(rename={"v": "v2"})
+    table.transform(rename={"v2": "v3"})
+    assert f"DEFAULT {default}" in table.schema
+    table.insert({"id": 2})
+    assert [row["v3"] for row in table.rows] == [expected, expected]
+
+
+@pytest.mark.parametrize("default", ("x'41'", "0x10"))
+def test_transform_defaults_strings_that_look_like_literals(fresh_db, default):
+    table = fresh_db.table("t")
+    table.insert({"id": 1, "v": "one"}, pk="id")
+    table.transform(defaults={"v": default})
+    table.insert({"id": 2})
+    assert table.get(2)["v"] == default
+
+
 def test_transform_defaults(fresh_db):
     dogs = fresh_db.table("dogs")
     dogs.insert({"id": 1, "name": "Cleo", "age": 5}, pk="id")
