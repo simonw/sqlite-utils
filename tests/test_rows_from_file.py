@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 from io import BytesIO, StringIO
@@ -285,3 +286,12 @@ def test_rows_from_file_preserves_carriage_returns_in_quoted_fields(
     rows, detected_format = rows_from_file(BytesIO(file_bytes), format=expected_format)
     assert detected_format == expected_format
     assert list(rows) == expected_rows
+
+
+def test_rows_from_file_detect_format_with_explicit_dialect():
+    # Both delimiters appear once per line, so Sniffer would prefer the comma.
+    rows, detected = rows_from_file(
+        BytesIO(b"id\tamount, EUR\n1\t12,50"), dialect=csv.excel_tab
+    )
+    assert list(rows) == [{"id": "1", "amount, EUR": "12,50"}]
+    assert detected == Format.TSV
