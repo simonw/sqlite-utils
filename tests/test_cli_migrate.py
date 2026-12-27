@@ -229,6 +229,48 @@ def test_stop_before(two_migrations):
     assert not db.table("bar").exists()
 
 
+@pytest.mark.parametrize(
+    "set_name, name, selector",
+    [
+        ("org:app", "bar", "org:app:bar"),
+        ("hello", "step:2", "step:2"),
+        ("org:app", "step:2", "org:app:step:2"),
+    ],
+)
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_stop_before_colons(tmp_path, set_name, name, selector, dry_run):
+    migrations = tmp_path / "migrations.py"
+    migrations.write_text(
+        f"""from sqlite_utils import Migrations
+m = Migrations("{set_name}")
+
+@m()
+def foo(db):
+    db.table("foo").insert({{"id": 1}})
+
+@m(name="{name}")
+def bar(db):
+    db.table("bar").insert({{"id": 1}})
+""",
+        "utf-8",
+    )
+    db_path = tmp_path / "test.db"
+    args = ["migrate", str(db_path), str(migrations), "--stop-before", selector]
+    if dry_run:
+        args.append("--dry-run")
+    result = CliRunner().invoke(sqlite_utils.cli.cli, args)
+    assert result.exit_code == 0, result.output
+    if dry_run:
+        assert f"  {set_name}: foo" in result.output
+        assert f"  {set_name}: {name}" not in result.output
+        assert not db_path.exists()
+    else:
+        db = sqlite_utils.Database(db_path)
+        assert db.table("foo").exists()
+        assert not db.table("bar").exists()
+        db.close()
+
+
 def test_stop_before_multiple_sets_unqualified(two_migrations):
     path, _ = two_migrations
     db_path = str(path / "test.db")
@@ -407,6 +449,33 @@ def test_stop_before_with_legacy_migrations_class(tmpdir):
     db = sqlite_utils.Database(db_path)
     assert "first" in db.table_names()
     assert "second" not in db.table_names()
+
+
+def test_stop_before_with_legacy_and_colon_in_set_name(tmp_path):
+    (tmp_path / "migrations.py").write_text(
+        LEGACY_MIGRATIONS.replace('"legacy_set"', '"old:app"')
+        # The qualified selector should still only stop the legacy set.
+        + TWO_MIGRATIONS.replace("@m()", '@m(name="old:app:second")', 1),
+        "utf-8",
+    )
+    db_path = tmp_path / "test.db"
+    result = CliRunner().invoke(
+        sqlite_utils.cli.cli,
+        [
+            "migrate",
+            str(db_path),
+            str(tmp_path),
+            "--stop-before",
+            "old:app:second",
+            "--stop-before",
+            "hello:bar",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    db = sqlite_utils.Database(db_path)
+    assert {"first", "foo"} <= set(db.table_names())
+    assert not {"second", "bar"}.intersection(db.table_names())
+    db.close()
 
 
 def test_stop_before_multiple_values_for_legacy_set_errors(tmpdir):
@@ -614,12 +683,15 @@ def test_create_migration_file_with_bom(tmpdir, newline):
         assert b"\n" not in data.replace(b"\r\n", b"")
 
 
-def test_stop_before_applied_migration_multiple_sets_does_not_apply_earlier(tmpdir):
+@pytest.mark.parametrize("second_set", ["b", "org:b"])
+def test_stop_before_applied_migration_multiple_sets_does_not_apply_earlier(
+    tmpdir, second_set
+):
     root = pathlib.Path(tmpdir)
-    for name in ("a", "b"):
+    for name, set_name in (("a", "a"), ("b", second_set)):
         (root / f"{name}.py").write_text(
             "from sqlite_utils import Migrations\n"
-            f'migrations = Migrations("{name}")\n'
+            f'migrations = Migrations("{set_name}")\n'
             "@migrations()\n"
             "def first(db):\n"
             f'    db.table("{name}").insert({{"value": 1}})\n',
@@ -630,7 +702,7 @@ def test_stop_before_applied_migration_multiple_sets_does_not_apply_earlier(tmpd
     # Apply set b first
     seed = runner.invoke(sqlite_utils.cli.cli, ["migrate", db_path, str(root / "b.py")])
     assert seed.exit_code == 0
-    # Now migrate both a and b with --stop-before b:first (which is already applied).
+    # Stop before the already-applied migration in the second set.
     # This must error and must NOT apply set a.
     result = runner.invoke(
         sqlite_utils.cli.cli,
@@ -640,7 +712,7 @@ def test_stop_before_applied_migration_multiple_sets_does_not_apply_earlier(tmpd
             str(root / "a.py"),
             str(root / "b.py"),
             "--stop-before",
-            "b:first",
+            f"{second_set}:first",
         ],
     )
     assert result.exit_code != 0
