@@ -449,18 +449,6 @@ def _display_migration_list(db, migration_sets):
         click.echo()
 
 
-def _stop_before_for_migration_set(stop_before, migration_set_name):
-    matches = []
-    for value in stop_before:
-        set_name, separator, migration_name = value.partition(":")
-        if separator:
-            if set_name == migration_set_name:
-                matches.append(migration_name)
-        else:
-            matches.append(value)
-    return matches
-
-
 @click.command()
 @click.argument(
     "db_path", type=click.Path(dir_okay=False, readable=True, writable=True)
@@ -542,9 +530,9 @@ def migrate(db_path, migrations, stop_before, list_, dry_run_, verbose):
     if verbose:
         click.echo(f"Migrating {db_path}")
         _echo_schema_before(prev_schema)
-    _check_stop_before(db, migration_sets, stop_before)
+    stops = _resolve_stop_before(db, migration_sets, stop_before)
     for migration_set in migration_sets:
-        matches = _stop_before_for_migration_set(stop_before, migration_set.name)
+        matches = stops.get(migration_set.name, [])
         if isinstance(migration_set, sqlite_utils.Migrations):
             try:
                 migration_set.apply(db, stop_before=matches)
@@ -584,30 +572,41 @@ def _echo_schema_after(prev_schema, post_schema):
         click.echo("\n".join(diff[3:]))
 
 
-def _check_stop_before(db, migration_sets, stop_before):
+def _resolve_stop_before(db, migration_sets, stop_before) -> dict[str, list[str]]:
     """
-    Validate --stop-before values across all migration sets upfront: every
-    value must match at least one known migration, and none may target an
-    already-applied migration.
+    Resolve --stop-before to local migration names for each set. Check all
+    targets before applying any migrations.
     """
     if not stop_before:
-        return
-    known_names = set()
+        return {}
+    unqualified: dict[str, list[tuple[str, str]]] = {}
+    qualified: dict[str, list[tuple[str, str]]] = {}
     applied_by_set = []
     for migration_set in migration_sets:
         applied_names = {m.name for m in migration_set.applied(db)}
         applied_by_set.append((migration_set.name, applied_names))
         names = {m.name for m in migration_set.pending(db)} | applied_names
-        known_names.update(names)
-        known_names.update(f"{migration_set.name}:{name}" for name in names)
-    unknown = [value for value in stop_before if value not in known_names]
+        # Either name can contain colons, so match the complete spelling.
+        for name in names:
+            target = (migration_set.name, name)
+            unqualified.setdefault(name, []).append(target)
+            qualified.setdefault(f"{migration_set.name}:{name}", []).append(target)
+    stops: dict[str, list[str]] = {}
+    unknown = []
+    for value in stop_before:
+        # Preserve set:name targeting if another set has that literal name.
+        targets = qualified.get(value) or unqualified.get(value)
+        if not targets:
+            unknown.append(value)
+            continue
+        for set_name, name in targets:
+            stops.setdefault(set_name, []).append(name)
     if unknown:
         raise click.ClickException(
             "--stop-before did not match any migrations: {}".format(", ".join(unknown))
         )
     for set_name, applied_names in applied_by_set:
-        matches = _stop_before_for_migration_set(stop_before, set_name)
-        already_applied = set(matches).intersection(applied_names)
+        already_applied = applied_names.intersection(stops.get(set_name, []))
         if already_applied:
             raise click.ClickException(
                 "Cannot stop before migration{} {} in set '{}' - already "
@@ -617,6 +616,7 @@ def _check_stop_before(db, migration_sets, stop_before):
                     set_name,
                 )
             )
+    return stops
 
 
 def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
@@ -632,7 +632,7 @@ def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
         # A dry run never creates the database file
         db = sqlite_utils.Database(memory=True)
     _register_db_for_cleanup(db)
-    _check_stop_before(db, migration_sets, stop_before)
+    stops = _resolve_stop_before(db, migration_sets, stop_before)
     prev_schema = db.schema
     if verbose:
         click.echo(f"Dry run migrating {db_path}")
@@ -642,9 +642,7 @@ def _migrate_dry_run(db_path, migration_sets, stop_before, verbose):
     try:
         with dry_run(db) as state:
             for migration_set in migration_sets:
-                matches = _stop_before_for_migration_set(
-                    stop_before, migration_set.name
-                )
+                matches = stops.get(migration_set.name, [])
                 try:
                     stop_before_names = migration_set._stop_before_names(db, matches)
                 except ValueError as e:
