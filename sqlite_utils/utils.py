@@ -398,9 +398,10 @@ def rows_from_file(
             with buffered:
                 return rows_from_file(buffered, format=Format.JSON)
         else:
-            dialect = csv.Sniffer().sniff(
-                first_bytes.decode(encoding or "utf-8-sig", "ignore")
-            )
+            if dialect is None:
+                dialect = csv.Sniffer().sniff(
+                    first_bytes.decode(encoding or "utf-8-sig", "ignore")
+                )
             rows, _ = rows_from_file(
                 buffered,
                 format=Format.CSV,
