@@ -50,6 +50,18 @@ def test_get_plugins_does_not_load_setuptools_entrypoints_in_tests(monkeypatch):
     assert calls == []
 
 
+def test_get_plugins_uses_registered_name_for_instance():
+    class InstancePlugin:
+        pass
+
+    plugin = InstancePlugin()
+    plugins.pm.register(plugin, name="instance-plugin")
+    try:
+        assert plugins.get_plugins() == [{"name": "instance-plugin", "hooks": []}]
+    finally:
+        plugins.pm.unregister(plugin)
+
+
 def test_register_commands():
     importlib.reload(cli)
     assert plugins.get_plugins() == []

@@ -24,7 +24,9 @@ def get_plugins() -> list[dict[str, str | list[str]]]:
     for plugin in pm.get_plugins():
         hookcallers = pm.get_hookcallers(plugin) or []
         plugin_info: dict[str, str | list[str]] = {
-            "name": plugin.__name__,
+            "name": getattr(plugin, "__name__", None)
+            or pm.get_name(plugin)
+            or type(plugin).__name__,
             "hooks": [h.name for h in hookcallers],
         }
         distinfo = plugin_to_distinfo.get(plugin)
