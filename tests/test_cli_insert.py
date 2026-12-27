@@ -25,19 +25,35 @@ def test_insert_simple(tmpdir):
 
 
 @pytest.mark.parametrize(
-    "options", [["--csv"], ["--tsv"], ["--sniff"], ["--no-headers"]]
+    "options, data",
+    [
+        (["--csv"], b""),
+        (["--tsv"], b""),
+        (["--sniff"], b""),
+        (["--no-headers"], b""),
+        (["--sniff"], b"\xef\xbb\xbf"),
+        (["--sniff", "--encoding", "utf-16"], b"\xff\xfe"),
+    ],
 )
-def test_insert_empty_delimited_input(db_path, options):
+def test_insert_empty_delimited_input(db_path, options, data):
     db = Database(db_path)
     db["items"].insert({"id": 1})
     db.close()
 
     result = CliRunner().invoke(
-        cli.cli, ["insert", db_path, "items", "-", "--truncate", *options], input=b""
+        cli.cli, ["insert", db_path, "items", "-", "--truncate", *options], input=data
     )
     assert result.exit_code == 1
     assert "Error: Empty CSV or TSV input" in result.output
     assert list(Database(db_path)["items"].rows) == [{"id": 1}]
+
+
+def test_sniff_invalid_bytes_are_not_empty(db_path):
+    result = CliRunner().invoke(
+        cli.cli, ["insert", db_path, "items", "-", "--sniff"], input=b"\xff"
+    )
+    assert result.exit_code == 1
+    assert "--encoding=" in result.output
 
 
 def test_insert_from_stdin(tmpdir):

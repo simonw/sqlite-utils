@@ -1275,17 +1275,14 @@ def insert_upsert_implementation(
     tracker = None
     with file_progress(decoded_buffer, silent=silent) as decoded:
         if csv or tsv:
+            dialect = "excel-tab" if tsv else "excel"
             if sniff:
-                # Read first 2048 bytes and use that to detect
                 assert sniff_buffer is not None
-                first_bytes = sniff_buffer.peek(2048)
-                if not first_bytes:
-                    raise click.ClickException("Empty CSV or TSV input")
-                dialect = csv_std.Sniffer().sniff(
-                    first_bytes.decode(encoding, "ignore")
-                )
-            else:
-                dialect = "excel-tab" if tsv else "excel"
+                sample = sniff_buffer.peek(2048).decode(encoding, "ignore")
+                # Let the reader distinguish empty input (including a BOM
+                # alone) from undecodable bytes skipped by the preview.
+                if sample:
+                    dialect = csv_std.Sniffer().sniff(sample)
             csv_reader_args: dict[str, Any] = {"dialect": dialect}
             if delimiter:
                 csv_reader_args["delimiter"] = delimiter
