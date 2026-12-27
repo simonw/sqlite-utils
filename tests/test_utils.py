@@ -102,3 +102,21 @@ def test_flatten(input, expected):
 )
 def test_dedupe_keys(input, expected):
     assert utils.dedupe_keys(input) == expected
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    (
+        ([1, 2], "integer"),
+        (["1", "2"], "integer"),
+        ([1.0, 2.0], "integer"),
+        ([1.5, 2.5], "float"),
+        (["1.5", "2.5"], "float"),
+        ([1, 2.5], "float"),
+        ([float("inf")], "float"),
+    ),
+)
+def test_type_tracker_detects_float_values(values, expected):
+    tracker = utils.TypeTracker()
+    list(tracker.wrap({"x": value} for value in values))
+    assert tracker.types == {"x": expected}
