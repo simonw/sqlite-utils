@@ -227,12 +227,14 @@ def test_explicit_name_clashing_with_helper(tmp_path):
     [
         ("001_create", '@migrations(name="001_create")', "m_001_create"),
         ("add weight", '@migrations(name="add weight")', "m_add_weight"),
+        ("add_area_m²", '@migrations(name="add_area_m²")', "m_add_area_m_"),
         ("class", '@migrations(name="class")', "m_class"),
     ],
 )
 def test_non_identifier_names(tmp_path, name, decorator, function):
     file = MigrationsFile(_write(tmp_path, EXISTING))
     file.add_migration(name, [])
+    file.write()
     assert file.source().endswith(f"{decorator}\ndef {function}(db):\n    pass\n")
     assert file.migrations()[-1] == name
 

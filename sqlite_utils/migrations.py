@@ -622,7 +622,9 @@ def function_name_for(name: str) -> str:
     "A valid Python function name for a migration name"
     if name.isidentifier() and not keyword.iskeyword(name):
         return name
-    return "m_" + re.sub(r"\W", "_", name)
+    # A regex word character such as ² need not be valid in an identifier.
+    # The prefix lets us test each character as a continuation, including digits.
+    return "m_" + "".join(c if ("_" + c).isidentifier() else "_" for c in name)
 
 
 def _render_str(value: str) -> str:
