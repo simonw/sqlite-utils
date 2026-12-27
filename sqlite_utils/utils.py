@@ -7,6 +7,7 @@ import importlib
 import io
 import itertools
 import json
+import numbers
 import os
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -476,16 +477,22 @@ class ValueTracker:
 
     def test_integer(self, value: object) -> bool:
         try:
-            int(cast(Any, value))
-            return True
-        except (ValueError, TypeError):
+            parsed = int(cast(Any, value))
+        except (ValueError, TypeError, OverflowError):
             return False
+        # int() truncates non-integer numbers instead of raising, so
+        # 1.5 (or Decimal("1.5")) would otherwise count as a valid
+        # integer and a column of floats would be detected as integer
+        # rather than float
+        if isinstance(value, numbers.Number) and parsed != value:
+            return False
+        return True
 
     def test_float(self, value: object) -> bool:
         try:
             float(cast(Any, value))
             return True
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return False
 
     def __repr__(self) -> str:
