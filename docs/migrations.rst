@@ -259,7 +259,7 @@ If more than one ``migrations.py`` file is found the command shows an error list
 
 Pass ``--no-transactional`` to register the new migration with ``transactional=False``.
 
-If the name is not a valid Python function name, the migration is written as ``@migrations(name="001_create")`` above a function called ``m_001_create``.
+If the name is not a valid Python function name, the decorator preserves the original name and the function name starts with ``m_``. For example, ``001_create`` is written as ``@migrations(name="001_create")`` above a function called ``m_001_create``. Characters that cannot appear in a Python identifier are replaced with underscores, so ``add_area_m²`` becomes ``m_add_area_m_``.
 
 .. _migrations_record:
 
