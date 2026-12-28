@@ -1372,6 +1372,16 @@ def test_insert_all_truncate_invalid_input(tmp_path, records, error):
     assert list(table.rows) == [{"id": 1, "name": "old"}]
 
 
+def test_insert_all_truncate_invalid_primary_key_preserves_existing_rows(tmp_path):
+    db = Database(tmp_path / "items.db")
+    table = db.table("items").insert({"id": 1, "name": "old"}, pk="id")
+
+    with pytest.raises(InvalidColumns):
+        table.insert_all([{"name": "new"}], pk="missing", alter=True, truncate=True)
+
+    assert list(table.rows) == [{"id": 1, "name": "old"}]
+
+
 def test_insert_all_single_column(fresh_db):
     table = fresh_db.table("table")
     table.insert_all([{"name": "Cleo"}], pk="name")

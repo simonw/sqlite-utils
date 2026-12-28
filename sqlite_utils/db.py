@@ -4764,6 +4764,7 @@ class Table(Queryable):
         ignore,
         list_mode=False,
         required_columns=None,
+        truncate=False,
     ) -> sqlite3.Cursor | None:
         queries_and_params = self.build_insert_queries_and_params(
             extracts,
@@ -4783,6 +4784,8 @@ class Table(Queryable):
         )
         result = None
         with self.db.atomic():
+            if truncate:
+                self.db.execute(f"DELETE FROM {quote_identifier(self.name)};")
             for query, params in queries_and_params:
                 try:
                     result = self.db.execute(query, params)
@@ -5060,9 +5063,6 @@ class Table(Queryable):
         )
         self.last_rowid = None
         self.last_pk = None
-        if truncate and self.exists():
-            with self.db.atomic():
-                self.db.execute(f"DELETE FROM {quote_identifier(self.name)};")
         result = None
         required_columns: list[str] | None = None
         for chunk in chunks(itertools.chain([first_record], records_iter), batch_size):
@@ -5154,6 +5154,7 @@ class Table(Queryable):
                 ignore,
                 list_mode,
                 required_columns,
+                truncate=truncate and num_records_processed == len(chunk),
             )
 
         # If we only handled a single row populate self.last_pk
