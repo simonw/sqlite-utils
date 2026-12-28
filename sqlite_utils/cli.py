@@ -3598,8 +3598,10 @@ def output_rows(iterator, headers, nl, arrays, json_cols, ascii_=False):
         )
         yield line
         first = False
-    if first:
-        # We didn't output any rows, so yield the empty list
+    if first and not nl:
+        # We didn't output any rows, so yield the empty list.
+        # With --nl an empty result should produce no output at all,
+        # so it can be piped into another --nl consumer.
         yield "[]"
 
 
