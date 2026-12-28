@@ -262,13 +262,7 @@ def tables(
             yield row
 
     if table or fmt:
-        print(
-            tabulate.tabulate(
-                _iter(),
-                headers=() if no_headers else headers,
-                tablefmt=fmt or "simple",
-            )
-        )
+        print(format_table(_iter(), () if no_headers else headers, fmt))
     elif csv or tsv:
         writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
         if not no_headers:
@@ -2362,13 +2356,7 @@ def _execute_query(
                 else:
                     sys.stdout.write(str(data) + "\n")
         elif fmt or table:
-            print(
-                tabulate.tabulate(
-                    list(cursor),
-                    headers=() if no_headers else headers,
-                    tablefmt=fmt or "simple",
-                )
-            )
+            print(format_table(cursor, () if no_headers else headers, fmt))
         elif csv or tsv:
             writer = csv_std.writer(sys.stdout, dialect="excel-tab" if tsv else "excel")
             if not no_headers:
@@ -3569,6 +3557,26 @@ FILE_COLUMNS = {
     "stem": lambda p: p.stem,
     "suffix": lambda p: p.suffix,
 }
+
+
+def format_table(rows, headers, fmt=None):
+    rows = list(rows)
+    # tabulate would display text that looks like a number as that number,
+    # for example "1.10" as 1.1
+    text_columns = {
+        i
+        for row in rows
+        for i, value in enumerate(row)
+        if isinstance(value, (str, bytes))
+    }
+    return tabulate.tabulate(
+        rows,
+        headers=headers,
+        tablefmt=fmt or "simple",
+        disable_numparse=sorted(text_columns),
+        # The default of "g" rounds floats to six digits
+        floatfmt="",
+    )
 
 
 def output_rows(iterator, headers, nl, arrays, json_cols, ascii_=False):
