@@ -198,6 +198,26 @@ def test_output_table(db_path, options, expected):
     assert expected == result.output.strip()
 
 
+def test_output_table_does_not_change_values(db_path):
+    db = Database(db_path)
+    db.table("releases").insert_all(
+        [
+            {"id": 1, "version": "1.10", "commit": "1e5", "price": 1234567.89},
+            {"id": 20, "version": "3.0", "commit": "7e2", "price": 5.0},
+            {"id": 300, "version": "007", "commit": None, "price": -122.41942},
+        ]
+    )
+    result = CliRunner().invoke(cli.cli, ["rows", db_path, "releases", "-t"])
+    assert result.exit_code == 0
+    assert result.output.rstrip() == (
+        "  id  version    commit            price\n"
+        "----  ---------  --------  -------------\n"
+        "   1  1.10       1e5       1234567.89\n"
+        "  20  3.0        7e2             5.0\n"
+        " 300  007                     -122.41942"
+    )
+
+
 @pytest.mark.parametrize(
     "fmt_option", [["--fmt", "simple"], ["-t"], ["--fmt", "github"]]
 )
