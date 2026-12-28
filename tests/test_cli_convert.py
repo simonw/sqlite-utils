@@ -539,6 +539,34 @@ def test_cannot_use_drop_without_multi_or_output(fresh_db_and_path):
     assert "Error: --drop can only be used with --output or --multi" in result.output
 
 
+def test_cannot_use_drop_with_where(fresh_db_and_path):
+    db, db_path = fresh_db_and_path
+    db.table("example").insert_all(
+        [{"id": 1, "value": "one"}, {"id": 2, "value": "two"}], pk="id"
+    )
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "convert",
+            db_path,
+            "example",
+            "value",
+            "value.upper()",
+            "--output",
+            "upper",
+            "--drop",
+            "--where",
+            "id = 1",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Error: --drop cannot be used with --where" in result.output
+    assert list(db.table("example").rows) == [
+        {"id": 1, "value": "one"},
+        {"id": 2, "value": "two"},
+    ]
+
+
 def test_cannot_use_multi_with_more_than_one_column(fresh_db_and_path):
     args = [
         "convert",

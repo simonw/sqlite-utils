@@ -3339,6 +3339,8 @@ def convert(
         raise click.ClickException("Cannot use --multi with more than one column")
     if drop and not (output or multi):
         raise click.ClickException("--drop can only be used with --output or --multi")
+    if drop and where is not None:
+        raise click.ClickException("--drop cannot be used with --where")
     if code == "-":
         # Read code from standard input
         code = sys.stdin.read().removeprefix("\ufeff")

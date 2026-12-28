@@ -78,6 +78,25 @@ def test_convert_output(fresh_db, drop, expected):
     assert list(table.rows) == [expected]
 
 
+@pytest.mark.parametrize("multi", (False, True))
+def test_convert_drop_with_where_error(fresh_db, multi):
+    table = fresh_db.table("table")
+    table.insert_all([{"id": 1, "title": "One"}, {"id": 2, "title": "Two"}], pk="id")
+    with pytest.raises(ValueError, match="drop=True cannot be used with where"):
+        table.convert(
+            "title",
+            lambda value: {"upper": value.upper()} if multi else value.upper(),
+            output=None if multi else "result",
+            multi=multi,
+            drop=True,
+            where="id = 1",
+        )
+    assert list(table.rows) == [
+        {"id": 1, "title": "One"},
+        {"id": 2, "title": "Two"},
+    ]
+
+
 def test_convert_output_multiple_column_error(fresh_db):
     table = fresh_db.table("table")
     with pytest.raises(ValueError) as excinfo:
