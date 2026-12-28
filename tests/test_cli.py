@@ -784,6 +784,10 @@ _one_query = "select id, name, age from dogs where id = 1"
         (_one_query, ["--nl"], '{"id": 1, "name": "Cleo", "age": 4}'),
         (_one_query, ["--arrays"], '[[1, "Cleo", 4]]'),
         (_one_query, ["--arrays", "--nl"], '[1, "Cleo", 4]'),
+        # Empty results: [] for JSON, no output at all for --nl
+        ("select id, name, age from dogs where id = 99", [], "[]"),
+        ("select id, name, age from dogs where id = 99", ["--nl"], ""),
+        ("select id, name, age from dogs where id = 99", ["--arrays", "--nl"], ""),
         (
             "select id, dog(age) from dogs",
             ["--functions", "def dog(i):\n  return i * 7"],
