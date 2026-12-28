@@ -4766,26 +4766,26 @@ class Table(Queryable):
         required_columns=None,
         truncate=False,
     ) -> sqlite3.Cursor | None:
-        queries_and_params = self.build_insert_queries_and_params(
-            extracts,
-            chunk,
-            all_columns,
-            hash_id,
-            hash_id_columns,
-            upsert,
-            pk,
-            not_null,
-            conversions,
-            num_records_processed,
-            replace,
-            ignore,
-            list_mode,
-            required_columns,
-        )
         result = None
         with self.db.atomic():
             if truncate:
                 self.db.execute(f"DELETE FROM {quote_identifier(self.name)};")
+            queries_and_params = self.build_insert_queries_and_params(
+                extracts,
+                chunk,
+                all_columns,
+                hash_id,
+                hash_id_columns,
+                upsert,
+                pk,
+                not_null,
+                conversions,
+                num_records_processed,
+                replace,
+                ignore,
+                list_mode,
+                required_columns,
+            )
             for query, params in queries_and_params:
                 try:
                     result = self.db.execute(query, params)

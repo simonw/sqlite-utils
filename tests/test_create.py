@@ -1382,6 +1382,27 @@ def test_insert_all_truncate_invalid_primary_key_preserves_existing_rows(tmp_pat
     assert list(table.rows) == [{"id": 1, "name": "old"}]
 
 
+def test_insert_all_truncate_self_referencing_extracts_with_foreign_keys():
+    db = Database(memory=True)
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute(
+        "create table items(id integer primary key, value text, "
+        "parent integer references items(id))"
+    )
+    db.execute("insert into items(id, value) values (1, 'root')")
+
+    db["items"].insert_all(
+        [{"value": "child", "parent": "root"}],
+        extracts={"parent": "items"},
+        truncate=True,
+    )
+
+    assert list(db["items"].rows) == [
+        {"id": 1, "value": "root", "parent": None},
+        {"id": 2, "value": "child", "parent": 1},
+    ]
+
+
 def test_insert_all_single_column(fresh_db):
     table = fresh_db.table("table")
     table.insert_all([{"name": "Cleo"}], pk="name")
