@@ -1333,6 +1333,7 @@ The ``.convert()`` method accepts optional ``where=`` and ``where_args=`` parame
     table.convert("title", lambda v: v.upper(), where="id > :id", where_args={"id": 20})
 
 These behave the same as the corresponding parameters to the :ref:`.rows_where() <python_api_rows>` method, so you can use ``?`` placeholders and a list of values instead of ``:named`` placeholders with a dictionary.
+The ``drop=True`` option cannot be combined with ``where=`` because dropping a column affects every row.
 
 .. _python_api_lookup_tables:
 

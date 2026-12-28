@@ -4349,6 +4349,8 @@ class Table(Queryable):
 
         See :ref:`python_api_convert`.
         """
+        if drop and where is not None:
+            raise ValueError("drop=True cannot be used with where")
         if isinstance(columns, str):
             columns = [columns]
         columns = [resolve_casing(c, self.columns_dict) for c in columns]

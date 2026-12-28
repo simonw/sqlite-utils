@@ -2079,6 +2079,7 @@ The type of the created column defaults to ``text``, but a different column type
       --output-type float
 
 You can drop the original column at the end of the operation by adding ``--drop``.
+The ``--drop`` option cannot be combined with ``--where`` because dropping a column affects every row.
 
 .. _cli_convert_multi:
 
@@ -2111,6 +2112,7 @@ The type of the returned values will be taken into account when creating the new
     );
 
 The code function can also return ``None``, in which case its output will be ignored. You can drop the original column at the end of the operation by adding ``--drop``.
+The ``--drop`` option cannot be combined with ``--where`` because dropping a column affects every row.
 
 .. _cli_create_table:
 
