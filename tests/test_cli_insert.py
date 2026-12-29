@@ -268,6 +268,22 @@ def test_insert_csv_empty_null(db_path, empty_null):
     ]
 
 
+@pytest.mark.parametrize("fmt_opt", (["--csv"], ["--tsv"]))
+def test_insert_csv_skips_blank_lines(db_path, fmt_opt):
+    delimiter = "," if fmt_opt == ["--csv"] else "\t"
+    result = CliRunner().invoke(
+        cli.cli,
+        ["insert", db_path, "data", "-"] + fmt_opt + ["--no-detect-types"],
+        catch_exceptions=False,
+        input=f"name{delimiter}age\nAnn{delimiter}1\n\nBob{delimiter}2\n",
+    )
+    assert result.exit_code == 0
+    assert list(Database(db_path).table("data").rows) == [
+        {"name": "Ann", "age": "1"},
+        {"name": "Bob", "age": "2"},
+    ]
+
+
 @pytest.mark.parametrize(
     "input,args",
     (
