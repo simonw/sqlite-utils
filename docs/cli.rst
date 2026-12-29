@@ -545,7 +545,7 @@ To read from standard input, use either ``-`` or ``stdin`` as the filename - the
 
     cat example.csv | sqlite-utils memory - "select * from stdin"
 
-Incoming CSV data will be assumed to use ``utf-8``. If your data uses a different character encoding you can specify that with ``--encoding``:
+Incoming data will be assumed to use ``utf-8`` (with or without a UTF-8 BOM). If your CSV or TSV data uses a different character encoding you can specify that with ``--encoding``:
 
 .. code-block:: bash
 

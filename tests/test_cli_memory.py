@@ -406,3 +406,46 @@ def test_memory_return_db(tmpdir):
         db = ctx.invoke(cli.commands["memory"], paths=(path,), return_db=True)
 
     assert db.table_names() == ["dogs"]
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            b'\xef\xbb\xbf[{"id": 1, "name": "Cleo"}]',
+            [{"id": 1, "name": "Cleo"}],
+        ),
+        (
+            b'\xef\xbb\xbf[\n  {"id": 1, "name": "Cleo"},\n  {"id": 2, "name": "Pancakes"}\n]\n',
+            [{"id": 1, "name": "Cleo"}, {"id": 2, "name": "Pancakes"}],
+        ),
+        (
+            b'\xef\xbb\xbf{"id": 1, "name": "Cleo"}',
+            [{"id": 1, "name": "Cleo"}],
+        ),
+    ],
+)
+def test_memory_json_utf8_bom(tmp_path, content, expected):
+    path = tmp_path / "dogs.json"
+    path.write_bytes(content)
+    result = CliRunner().invoke(cli.cli, ["memory", str(path), "select * from dogs"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == expected
+
+
+def test_memory_json_utf8_bom_stdin():
+    result = CliRunner().invoke(
+        cli.cli,
+        ["memory", "-", "select * from stdin"],
+        input=b'\xef\xbb\xbf[{"id": 1, "name": "Cleo"}]',
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"id": 1, "name": "Cleo"}]
+
+
+def test_memory_nl_utf8_bom_leading_blank_line(tmp_path):
+    path = tmp_path / "dogs.ndjson"
+    path.write_bytes(b'\xef\xbb\xbf\n{"id": 1, "name": "Cleo"}\n')
+    result = CliRunner().invoke(cli.cli, ["memory", f"{path}:nl", "select * from dogs"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"id": 1, "name": "Cleo"}]

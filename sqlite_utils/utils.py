@@ -1,4 +1,5 @@
 import base64
+import codecs
 import contextlib
 import csv
 import enum
@@ -294,6 +295,15 @@ def _extra_key_strategy(
             yield row_out
 
 
+def _uses_utf8_encoding(encoding: str | None) -> bool:
+    if encoding is None:
+        return True
+    try:
+        return codecs.lookup(encoding).name in ("utf-8", "utf-8-sig")
+    except LookupError:
+        return False
+
+
 def rows_from_file(
     fp: BinaryIO,
     format: Format | None = None,
@@ -315,7 +325,8 @@ def rows_from_file(
         # Outputs [{'id': '1', 'name': 'Cleo'}] Format.CSV
 
     This defaults to attempting to automatically detect the format of the data, or you can pass in an
-    explicit format using the format= option.
+    explicit format using the format= option. Leading UTF-8 byte order marks (BOMs) are handled
+    automatically during format detection and decoding for CSV, TSV, JSON and newline-delimited JSON.
 
     Returns a tuple of ``(rows_generator, format_used)`` where ``rows_generator`` can be iterated over
     to return dictionaries, while ``format_used`` is a value from the ``sqlite_utils.utils.Format`` enum:
@@ -354,7 +365,15 @@ def rows_from_file(
             raise RowsFromFileBadJSON("JSON must be a list or a dictionary")
         return decoded, Format.JSON
     elif format == Format.NL:
-        return (json.loads(line) for line in fp if line.strip()), Format.NL
+
+        def _iter_nl() -> Iterator[Row]:
+            for index, line in enumerate(fp):
+                if index == 0:
+                    line = line.removeprefix(codecs.BOM_UTF8)
+                if line.strip():
+                    yield json.loads(line)
+
+        return _iter_nl(), Format.NL
     elif format == Format.CSV:
         use_encoding: str = encoding or "utf-8-sig"
         decoded_fp = io.TextIOWrapper(fp, encoding=use_encoding, newline="")
@@ -382,12 +401,15 @@ def rows_from_file(
         # Detect the format, then call this recursively
         buffered = io.BufferedReader(cast(io.RawIOBase, fp), buffer_size=4096)
         try:
-            first_bytes = buffered.peek(2048).strip()
+            first_bytes = buffered.peek(2048)
         except AttributeError:
             # Likely the user passed a TextIO when this needs a BytesIO
             raise TypeError(
                 "rows_from_file() requires a file-like object that supports peek(), such as io.BytesIO"
             )
+        if _uses_utf8_encoding(encoding):
+            first_bytes = first_bytes.removeprefix(codecs.BOM_UTF8)
+        first_bytes = first_bytes.strip()
         if not first_bytes:
             buffered.close()
             return (), Format.CSV

@@ -13,6 +13,11 @@ from sqlite_utils.utils import Format, RowError, rows_from_file
         (b"id,name\n1,Cleo", Format.CSV),
         (b"id\tname\n1\tCleo", Format.TSV),
         (b'[{"id": "1", "name": "Cleo"}]', Format.JSON),
+        (b'\xef\xbb\xbf[{"id": "1", "name": "Cleo"}]', Format.JSON),
+        (b'\xef\xbb\xbf{"id": "1", "name": "Cleo"}', Format.JSON),
+        (b'\xef\xbb\xbf  \n [{"id": "1", "name": "Cleo"}]', Format.JSON),
+        (b"\xef\xbb\xbfid,name\n1,Cleo", Format.CSV),
+        (b"\xef\xbb\xbfid\tname\n1\tCleo", Format.TSV),
     ),
 )
 def test_rows_from_file_detect_format(input, expected_format):
@@ -22,11 +27,49 @@ def test_rows_from_file_detect_format(input, expected_format):
     assert rows_list == [{"id": "1", "name": "Cleo"}]
 
 
-@pytest.mark.parametrize("input", (b"", b" \n\t"))
+@pytest.mark.parametrize(
+    "input",
+    (
+        b"",
+        b" \n\t",
+        b"\xef\xbb\xbf",
+        b"\xef\xbb\xbf \n\t",
+    ),
+)
 def test_rows_from_file_empty_input(input):
     rows, format = rows_from_file(BytesIO(input))
     assert format == Format.CSV
     assert list(rows) == []
+
+
+def test_rows_from_file_utf8_bom_multiline_json():
+    data = b'\xef\xbb\xbf[\n  {"id": 1, "name": "Cleo"},\n  {"id": 2, "name": "Pancakes"}\n]\n'
+    rows, format_used = rows_from_file(BytesIO(data))
+    assert format_used == Format.JSON
+    assert list(rows) == [{"id": 1, "name": "Cleo"}, {"id": 2, "name": "Pancakes"}]
+
+
+@pytest.mark.parametrize(
+    "input,expected_rows",
+    (
+        (b'\xef\xbb\xbf{"id": 1}\n{"id": 2}\n', [{"id": 1}, {"id": 2}]),
+        (b'\xef\xbb\xbf\n{"id": 1}\n', [{"id": 1}]),
+        (b"\xef\xbb\xbf   \r\n" + b'{"id": 1}\r\n', [{"id": 1}]),
+        (b"\xef\xbb\xbf", []),
+    ),
+)
+def test_rows_from_file_nl_utf8_bom(input, expected_rows):
+    rows, format_used = rows_from_file(BytesIO(input), format=Format.NL)
+    assert format_used == Format.NL
+    assert list(rows) == expected_rows
+
+
+def test_rows_from_file_non_utf8_preserves_leading_bytes():
+    # In latin-1, 0xef 0xbb 0xbf are literal characters ("ï»¿"), not a BOM
+    data = b"\xef\xbb\xbfid,name\n1,Cleo\n"
+    rows, format_used = rows_from_file(BytesIO(data), encoding="latin-1")
+    assert format_used == Format.CSV
+    assert list(rows) == [{"ï»¿id": "1", "name": "Cleo"}]
 
 
 @pytest.mark.parametrize(
@@ -213,9 +256,11 @@ def buffered_readers(monkeypatch):
     [
         (b'[{"id": 1}]', Format.JSON, [{"id": 1}]),
         (b'{"id": 1}', Format.JSON, [{"id": 1}]),
+        (b'\xef\xbb\xbf[{"id": 1}]', Format.JSON, [{"id": 1}]),
         (b"[]", Format.JSON, []),
         (b"", Format.CSV, []),
         (b" \n\t", Format.CSV, []),
+        (b"\xef\xbb\xbf", Format.CSV, []),
     ],
 )
 def test_detect_format_closes_eager_reader(
