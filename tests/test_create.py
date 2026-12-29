@@ -380,6 +380,36 @@ def test_create_error_if_invalid_self_referential_foreign_keys(fresh_db):
         ),
         ("blob", "blob", None, 'CREATE TABLE "dogs" (\n   "name" TEXT\n, "blob" BLOB)'),
         (
+            "nickname",
+            "varchar",
+            None,
+            'CREATE TABLE "dogs" (\n   "name" TEXT\n, "nickname" VARCHAR)',
+        ),
+        (
+            "score",
+            "NUMERIC",
+            None,
+            'CREATE TABLE "dogs" (\n   "name" TEXT\n, "score" NUMERIC)',
+        ),
+        (
+            "is_good",
+            "BOOLEAN",
+            None,
+            'CREATE TABLE "dogs" (\n   "name" TEXT\n, "is_good" BOOLEAN)',
+        ),
+        (
+            "weight",
+            "DOUBLE PRECISION",
+            None,
+            'CREATE TABLE "dogs" (\n   "name" TEXT\n, "weight" DOUBLE PRECISION)',
+        ),
+        (
+            "big_age",
+            "bigint",
+            None,
+            'CREATE TABLE "dogs" (\n   "name" TEXT\n, "big_age" BIGINT)',
+        ),
+        (
             "default_str",
             None,
             None,
@@ -406,6 +436,32 @@ def test_add_column(fresh_db, col_name, col_type, not_null_default, expected_sch
         col_name, col_type, not_null_default=not_null_default
     )
     assert fresh_db.table("dogs").schema == expected_schema
+
+
+def test_create_with_sqlite_type_names(fresh_db):
+    # Type names from https://www.sqlite.org/datatype3.html
+    fresh_db.table("dogs").create(
+        {
+            "name": "VARCHAR",
+            "bio": "CLOB",
+            "age": "INT",
+            "score": "DECIMAL",
+            "is_good": "boolean",
+            "dob": "DATE",
+            "created": "DATETIME",
+        }
+    )
+    assert fresh_db.table("dogs").schema == (
+        'CREATE TABLE "dogs" (\n'
+        '   "name" VARCHAR,\n'
+        '   "bio" CLOB,\n'
+        '   "age" INT,\n'
+        '   "score" DECIMAL,\n'
+        '   "is_good" BOOLEAN,\n'
+        '   "dob" DATE,\n'
+        '   "created" DATETIME\n'
+        ")"
+    )
 
 
 def test_add_foreign_key(fresh_db):
