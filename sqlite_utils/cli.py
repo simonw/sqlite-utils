@@ -1301,9 +1301,10 @@ def insert_upsert_implementation(
                 docs = (
                     dict(zip(headers, [None if cell == "" else cell for cell in row]))
                     for row in reader
+                    if row
                 )
             else:
-                docs = (dict(zip(headers, row)) for row in reader)
+                docs = (dict(zip(headers, row)) for row in reader if row)
             # Type detection is the default, unless --no-detect-types is passed
             if not no_detect_types:
                 tracker = TypeTracker()
