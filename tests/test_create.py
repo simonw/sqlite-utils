@@ -854,6 +854,13 @@ def test_create_index_desc(fresh_db):
     )
 
 
+def test_create_index_accepts_iterator_without_index_name(fresh_db):
+    dogs = fresh_db.table("dogs")
+    dogs.insert({"name": "Cleo", "age": 3})
+    dogs.create_index(iter(["name", "age"]))
+    assert dogs.indexes[0].columns == ["name", "age"]
+
+
 def test_create_index_find_unique_name(fresh_db):
     table = fresh_db.table("t")
     table.insert({"id": 1})
