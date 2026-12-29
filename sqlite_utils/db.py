@@ -153,6 +153,28 @@ def fold_identifier_case(identifier: str) -> str:
     return identifier.translate(_IDENTIFIER_CASEFOLD)
 
 
+def _consistent_column_names(
+    records: Iterable[dict[str, Any]],
+    column_name: Callable[[str], str],
+) -> Iterator[dict[str, Any]]:
+    """Use the first spelling of each SQLite column throughout a bulk insert."""
+    aliases: dict[str, str] = {}
+    for record in records:
+        rename = False
+        for key in record.keys():
+            if key not in aliases:
+                aliases[key] = column_name(key)
+            if aliases[key] != key:
+                rename = True
+        if rename:
+            normalized = {aliases[key]: value for key, value in record.items()}
+            if len(normalized) != len(record):
+                raise ValueError("Multiple keys in a record refer to the same column")
+            yield normalized
+        else:
+            yield record
+
+
 def resolve_casing(name: str, candidates: Iterable[str]) -> str:
     """
     SQLite treats identifiers as case-insensitive. Return the entry in
@@ -5042,13 +5064,33 @@ class Table(Queryable):
                     "After column names list, all subsequent records must also be lists"
                 )
         else:
-            # Dict mode: traditional behavior
-            records_iter = itertools.chain([first_record], records_iter)
+            # Resolve casing before inferring the schema and splitting into
+            # batches, so each column is bound exactly once in every row.
+            # Explicit column options take precedence over inferred spellings.
+            names = {fold_identifier_case(k): k for k in hash_id_columns or ()}
+
+            def column_name(key: str) -> str:
+                return names.setdefault(fold_identifier_case(key), key)
+
+            if columns:
+                columns = {column_name(k): v for k, v in columns.items()}
+            if conversions:
+                conversions = {column_name(k): v for k, v in conversions.items()}
+            if extracts:
+                extracts = {
+                    column_name(k): v for k, v in resolve_extracts(extracts).items()
+                }
+            records_iter = _consistent_column_names(
+                cast(
+                    Iterable[dict[str, Any]],
+                    itertools.chain([first_record], records_iter),
+                ),
+                column_name,
+            )
             try:
                 first_record = next(records_iter)
             except StopIteration:
                 return self
-            first_record = cast(dict[str, Any], first_record)
             num_columns = len(first_record.keys())
 
         if num_columns > SQLITE_MAX_VARS:

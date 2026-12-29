@@ -12,6 +12,60 @@ from sqlite_utils import Database
 from sqlite_utils.db import ForeignKey
 
 
+@pytest.mark.parametrize("batch_size", [1, 100])
+@pytest.mark.parametrize("create_table", [True, False])
+def test_insert_all_mixed_column_case(fresh_db, batch_size, create_table):
+    # https://github.com/simonw/sqlite-utils/issues/1179
+    dogs = fresh_db.table("dogs")
+    if create_table:
+        dogs.create({"id": int, "name": str}, pk="id")
+    rows = [{"id": 1, "name": "Cleo"}, {"ID": 2, "Name": "Pancakes"}]
+    dogs.insert_all(iter(rows), pk="id", batch_size=batch_size)
+    assert list(dogs.rows) == [
+        {"id": 1, "name": "Cleo"},
+        {"id": 2, "name": "Pancakes"},
+    ]
+    assert rows[1] == {"ID": 2, "Name": "Pancakes"}
+
+
+@pytest.mark.parametrize("batch_size", [1, 100])
+def test_mixed_column_case_options(fresh_db, batch_size):
+    table = fresh_db.table("items")
+    table.create({"id": int, "Name": str, "Category": int}, pk="id")
+    table.insert_all(
+        [
+            {"id": 1, "name": None, "category": None},
+            {"id": 2, "Name": "cedar", "Category": "tree"},
+        ],
+        conversions={"Name": "upper(?)"},
+        extracts={"Category": "categories"},
+        batch_size=batch_size,
+    )
+    assert list(table.rows)[1] == {"id": 2, "Name": "CEDAR", "Category": 1}
+    assert list(fresh_db["categories"].rows) == [{"id": 1, "value": "tree"}]
+
+
+def test_upsert_all_mixed_column_case(fresh_db):
+    books = fresh_db.table("books")
+    books.create({"Id": int, "Title": str}, pk="Id")
+    books.upsert_all([{"id": 1, "Title": "One"}, {"ID": 1, "title": "Won"}], pk="id")
+    assert list(books.rows) == [{"Id": 1, "Title": "Won"}]
+
+
+def test_mixed_column_case_type_inference(fresh_db):
+    readings = fresh_db.table("readings")
+    readings.insert_all([{"Å": 1, "Value": None}, {"å": 2, "VALUE": 3}])
+    assert list(readings.rows) == [
+        {"Å": 1, "Value": None, "å": None},
+        {"Å": None, "Value": 3, "å": 2},
+    ]
+
+
+def test_ambiguous_column_case_in_one_record(fresh_db):
+    with pytest.raises(ValueError, match="same column"):
+        fresh_db.table("dogs").insert_all([{"name": "Cleo", "Name": "Fido"}])
+
+
 def test_insert_populates_last_pk_case_insensitively(fresh_db):
     books = fresh_db.table("books")
     books.create({"Id": int, "Title": str}, pk="Id")
