@@ -494,6 +494,12 @@ def test_table_default_values_escaped_quotes(fresh_db):
     assert fresh_db.table("t").default_values == {"name": "O'Brien"}
 
 
+@pytest.mark.parametrize("literal, expected", (("x'00ff'", b"\x00\xff"), ("x''", b"")))
+def test_table_default_values_lowercase_blob_literal(fresh_db, literal, expected):
+    fresh_db.execute(f"create table t (payload blob default {literal})")
+    assert fresh_db.table("t").default_values == {"payload": expected}
+
+
 def test_table_default_values_keyword_literals(fresh_db):
     fresh_db.execute(
         "create table t ("
