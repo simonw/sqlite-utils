@@ -1584,7 +1584,7 @@ You can specify the ``col_type`` argument either using a SQLite type as a string
 
 The ``col_type`` is optional - if you omit it the type of ``TEXT`` will be used.
 
-SQLite types you can specify are ``"TEXT"``, ``"INTEGER"``, ``"FLOAT"``, ``"REAL"``, ``"BLOB"`` or ``"ANY"``. You can use the ``sqlite_utils.ANY`` marker instead of the ``"ANY"`` string.
+SQLite types you can specify include ``"TEXT"``, ``"INTEGER"``, ``"FLOAT"``, ``"REAL"``, ``"BLOB"`` and ``"ANY"``, plus the other `SQLite type names <https://www.sqlite.org/datatype3.html>`__ such as ``"VARCHAR"``, ``"NUMERIC"``, ``"BOOLEAN"``, ``"DATE"`` and ``"BIGINT"``. These are used as the declared column type, so SQLite applies its usual type affinity rules to them. You can use the ``sqlite_utils.ANY`` marker instead of the ``"ANY"`` string.
 
 If you pass a Python type, it will be mapped to SQLite types as shown here::
 
