@@ -1389,6 +1389,16 @@ The first time this is called the record will be created for ``name="Palm"``. An
 - ``columns``
 - ``strict``
 
+For an import that repeatedly looks up the same values, create a cached lookup function once and reuse it throughout the import::
+
+    species_id = db.table("Species").cached_lookup(cache_size=100)
+    palm = species_id(name="Palm", kind="Tree")
+    assert species_id(name="Palm", kind="Tree") == palm
+
+Each function has its own least-recently-used cache. It holds up to 100 results by default. Pass ``cache_size=None`` for an unbounded cache. The lookup columns are keyword arguments and their values must be hashable. Pass fixed options such as ``pk`` to ``cached_lookup()`` when creating the function.
+
+Cache hits skip all SQL. Use this only while existing lookup rows remain stable. After changing or deleting rows, rolling back a transaction, or allowing another writer to modify the table, call ``species_id.cache_clear()`` or create a new function. Ordinary ``.lookup()`` calls are unaffected.
+
 .. _python_api_extracts:
 
 Populating lookup tables automatically during insert/upsert
