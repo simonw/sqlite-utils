@@ -260,6 +260,37 @@ A suffix that would collide with another column in the query is skipped - ``sele
 .. note::
     In the CLI: :ref:`sqlite-utils query <cli_query>`
 
+.. _python_api_pandas:
+
+Using pandas DataFrames
+-----------------------
+
+If you have pandas installed, you can use ``df.to_dict(orient="records")`` to turn a DataFrame into a list of dictionaries for :ref:`insert_all() <python_api_bulk_inserts>`. This omits the DataFrame index. To read rows back into a DataFrame, pass the iterator returned by ``db.query()`` directly to ``pd.DataFrame()``:
+
+.. code-block:: python
+
+    import pandas as pd
+    from sqlite_utils import Database
+
+    db = Database(memory=True)
+    df = pd.DataFrame({"name": ["Cleo", "Pancakes"], "age": [4, 2]})
+    db.table("dogs").insert_all(df.to_dict(orient="records"))
+
+    rows = db.query("select name, age from dogs where age >= ?", [3])
+    dogs = pd.DataFrame(rows)
+    print(dogs["name"].tolist())
+    # ['Cleo']
+
+If the query returns no rows, ``pd.DataFrame()`` has no dictionaries from which to infer the column names. To keep the columns even for an empty result, use ``pd.read_sql_query()`` with the underlying SQLite connection:
+
+.. code-block:: python
+
+    result = pd.read_sql_query(
+        "select name, age from dogs where age >= ?", db.conn, params=[10]
+    )
+    print(result.empty, list(result.columns))
+    # True ['name', 'age']
+
 .. _python_api_execute:
 
 db.execute(sql, params)
