@@ -3480,6 +3480,7 @@ class Table(Queryable):
 
         See :ref:`python_api_create_index`.
         """
+        columns = list(columns)
         if index_name is None:
             index_name = "idx_{}_{}".format(
                 self.name.replace(" ", "_"), "_".join(columns)
