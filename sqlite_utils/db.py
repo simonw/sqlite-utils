@@ -2,6 +2,7 @@ import binascii
 import contextlib
 import datetime
 import decimal
+import functools
 import importlib
 import inspect
 import itertools
@@ -5466,6 +5467,25 @@ class Table(Queryable):
             ).last_pk
             self.create_index(lookup_values.keys(), unique=True)
             return pk
+
+    def cached_lookup(self, *, cache_size: int | None = 100, **options: Any):
+        """
+        Return a callable for repeated lookups during a single import. Supply lookup
+        columns with hashable values as keyword arguments, for example
+        ``species_id(name="Palm")``.
+
+        Only use it while existing keys and their primary keys remain unchanged.
+        Call ``cache_clear()`` on the returned callable after updates, deletes or rollbacks.
+
+        :param cache_size: Number of recent results to retain, or None for no limit.
+        :param options: Fixed keyword arguments to pass to ``lookup()`` on each miss.
+        """
+
+        @functools.lru_cache(maxsize=cache_size, typed=True)
+        def lookup(**values: Any):
+            return self.lookup(values, **options)
+
+        return lookup
 
     def m2m(
         self,

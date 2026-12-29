@@ -182,3 +182,63 @@ def test_lookup_compound_key_with_null_idempotent(fresh_db):
         {"id": palm_id, "name": "Palm", "type": None},
         {"id": oak_id, "name": "Oak", "type": "Tree"},
     ]
+
+
+def test_cached_lookup_skips_sql_on_hits(fresh_db):
+    species = fresh_db.table("species")
+    lookup = species.cached_lookup(pk="species_id")
+    first = lookup(name="Palm", kind=None)
+    statements = []
+    with fresh_db.tracer(lambda sql, params: statements.append(sql)):
+        assert lookup(name="Palm", kind=None) == first
+    assert statements == []
+    assert lookup(name="Oak", kind=None) != first
+    assert list(species.rows)[0] == {"species_id": first, "name": "Palm", "kind": None}
+
+
+def test_cached_lookup_eviction_and_reset(fresh_db):
+    species = fresh_db.table("species")
+    lookup = species.cached_lookup(cache_size=2)
+    first = lookup(name="Palm")
+    second = lookup(name="Oak")
+    assert lookup(name="Palm") == first
+    lookup(name="Pine")
+    assert lookup(name="Oak") == second
+    assert lookup.cache_info().misses == 4
+    assert lookup.cache_info().currsize == 2
+
+    species.update(second, {"name": "Birch"})
+    lookup.cache_clear()
+    assert lookup(name="Oak") != second
+
+
+def test_cached_lookup_is_local_to_the_callable(fresh_db):
+    table = fresh_db.table("species")
+    lookup = table.cached_lookup()
+    first = lookup(name="Palm")
+    table.update(first, {"name": "Oak"})
+    second = table.lookup({"name": "Palm"})
+    assert second != first
+    assert table.cached_lookup()(name="Palm") == second
+
+
+def test_cached_lookup_requires_hashable_values(fresh_db):
+    table = fresh_db.table("species")
+    lookup = table.cached_lookup()
+    with pytest.raises(TypeError, match="unhashable"):
+        lookup(name=["Palm", "Oak"])
+    assert not table.exists()
+
+
+def test_cached_lookup_clear_after_rollback(fresh_db):
+    table = fresh_db.table("species")
+    lookup = table.cached_lookup()
+    lookup(name="Oak")
+    with pytest.raises(RuntimeError, match="abort"):
+        with fresh_db.atomic():
+            lookup(name="Palm")
+            raise RuntimeError("abort")
+
+    assert [row["name"] for row in table.rows] == ["Oak"]
+    lookup.cache_clear()
+    assert table.get(lookup(name="Palm"))["name"] == "Palm"
