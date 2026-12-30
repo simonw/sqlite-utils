@@ -44,6 +44,7 @@ from .create_table_parser import (
 from .utils import (
     ANY,
     OperationalError,
+    _has_numeric_or_no_affinity,
     chunks,
     column_affinity,
     dedupe_keys,
@@ -89,6 +90,10 @@ USING\s+(?P<using>\w+)          # for example USING FTS5
 """,
     re.VERBOSE | re.IGNORECASE,
 )
+
+# Declared column types that can be used in CREATE TABLE without quoting them,
+# such as BOOLEAN, UNSIGNED BIG THING or DECIMAL(10,2)
+_BARE_TYPE_RE = re.compile(r"[^\W\d]\w*( \w+)*( ?\([\w ,.+-]+\))?")
 
 
 def quote_identifier(identifier: str) -> str:
@@ -1449,6 +1454,7 @@ class Database:
         _autoincrement: str | None = None,
         _uniques: Iterable[Unique] | None = None,
         _column_collations: Mapping[str, str] | None = None,
+        _declared_types: Mapping[str, str] | None = None,
     ) -> str:
         """
         Returns the SQL ``CREATE TABLE`` statement for creating the specified table.
@@ -1501,6 +1507,10 @@ class Database:
         column_collations = {
             resolve_casing(name, columns): collation
             for name, collation in (_column_collations or {}).items()
+        }
+        declared_types = {
+            resolve_casing(name, columns): declared_type
+            for name, declared_type in (_declared_types or {}).items()
         }
         checks = list(_checks or ())
         checks_by_column: dict[str, list[Check]] = {}
@@ -1649,14 +1659,16 @@ class Database:
                 _check_constraint_sql(check)
                 for check in checks_by_column.get(column_name, ())
             )
-            column_type_str = COLUMN_TYPE_MAPPING[column_type]
+            column_type_str = declared_types.get(
+                column_name, COLUMN_TYPE_MAPPING[column_type]
+            )
             # Special case for strict tables to map FLOAT to REAL
             # Refs https://github.com/simonw/sqlite-utils/issues/644
             if strict and column_type_str == "FLOAT":
                 column_type_str = "REAL"
-            column_definition = "   {} {column_type}{column_extras}".format(
+            column_definition = "   {}{column_type}{column_extras}".format(
                 quote_identifier(column_name),
-                column_type=column_type_str,
+                column_type=f" {column_type_str}" if column_type_str else "",
                 column_extras=(
                     (" " + " ".join(column_extras)) if column_extras else ""
                 ),
@@ -2979,6 +2991,26 @@ class Table(Queryable):
             if owner not in drop:
                 create_table_column_collations[rename.get(owner) or owner] = collation
 
+        # Columns with NUMERIC affinity or no declared type have no equivalent in
+        # COLUMN_TYPE_MAPPING. Rebuilding them as REAL or TEXT would convert the
+        # stored values, so keep the declared type. STRICT tables do not allow it.
+        create_table_strict = self.strict if strict is None else strict
+        create_table_declared_types: dict[str, str] = {}
+        if not create_table_strict:
+            for existing_column in self.columns:
+                name = existing_column.name
+                if (
+                    name not in drop
+                    and not types.get(name)
+                    and _has_numeric_or_no_affinity(existing_column.type)
+                ):
+                    declared_type = existing_column.type
+                    if declared_type and not _BARE_TYPE_RE.fullmatch(declared_type):
+                        declared_type = quote_identifier(declared_type)
+                    create_table_declared_types[rename.get(name) or name] = (
+                        declared_type
+                    )
+
         create_table_foreign_keys: list[ForeignKeyIndicator] = []
 
         if foreign_keys is not None:
@@ -3153,12 +3185,13 @@ class Table(Queryable):
                 defaults=create_table_defaults,
                 foreign_keys=create_table_foreign_keys,
                 column_order=column_order,
-                strict=self.strict if strict is None else strict,
+                strict=create_table_strict,
                 _checks=create_table_checks,
                 _column_comments=create_table_column_comments,
                 _autoincrement=create_table_autoincrement,
                 _uniques=create_table_uniques,
                 _column_collations=create_table_column_collations,
+                _declared_types=create_table_declared_types,
             ).strip()
         ]
 
