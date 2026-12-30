@@ -1589,3 +1589,40 @@ def test_transform_refuses_to_drop_column_used_by_remaining_check(fresh_db):
     ):
         ranges.transform(drop={"maximum"})
     assert ranges.schema == schema_before
+
+
+@pytest.mark.parametrize(
+    "pk, expected_pks",
+    (
+        ("id", ["rowid"]),
+        # Dropping one column of a compound primary key drops the whole key
+        (("id", "name"), ["rowid"]),
+        (("name", "age"), ["name", "age"]),
+    ),
+)
+def test_transform_drop_primary_key_column(fresh_db, pk, expected_pks):
+    table = fresh_db.table("dogs")
+    table.insert_all(
+        [
+            {"id": "b", "name": "Cleo", "age": 5},
+            {"id": "a", "name": "Pancakes", "age": 4},
+        ],
+        pk=pk,
+    )
+    table.transform(drop={"id"})
+    assert table.columns_dict == {"name": str, "age": int}
+    assert table.pks == expected_pks
+    assert list(table.rows) == [
+        {"name": "Cleo", "age": 5},
+        {"name": "Pancakes", "age": 4},
+    ]
+
+
+def test_transform_drop_primary_key_column_and_set_new_primary_key(fresh_db):
+    table = fresh_db.table("dogs")
+    table.insert({"id": 1, "name": "Cleo", "age": 5}, pk="id")
+    table.transform(drop={"id"}, pk="name")
+    assert table.schema == (
+        'CREATE TABLE "dogs" (\n   "name" TEXT PRIMARY KEY,\n   "age" INTEGER\n)'
+    )
+    assert table.get("Cleo") == {"name": "Cleo", "age": 5}
