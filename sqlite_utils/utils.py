@@ -352,9 +352,25 @@ def rows_from_file(
             decoded = [decoded]
         if not isinstance(decoded, list):
             raise RowsFromFileBadJSON("JSON must be a list or a dictionary")
+        for row in decoded:
+            if not isinstance(row, dict):
+                raise RowsFromFileBadJSON(
+                    "Each row must be a JSON object, got: {!r}".format(row)
+                )
         return decoded, Format.JSON
     elif format == Format.NL:
-        return (json.loads(line) for line in fp if line.strip()), Format.NL
+        def nl_rows():
+            for line in fp:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise RowsFromFileBadJSON(
+                        "Each row must be a JSON object, got: {!r}".format(row)
+                    )
+                yield row
+
+        return nl_rows(), Format.NL
     elif format == Format.CSV:
         use_encoding: str = encoding or "utf-8-sig"
         decoded_fp = io.TextIOWrapper(fp, encoding=use_encoding, newline="")
