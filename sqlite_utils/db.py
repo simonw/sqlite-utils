@@ -1649,7 +1649,7 @@ class Database:
                 _check_constraint_sql(check)
                 for check in checks_by_column.get(column_name, ())
             )
-            column_type_str = COLUMN_TYPE_MAPPING[column_type]
+            column_type_str = COLUMN_TYPE_MAPPING.get(column_type, column_type)
             # Special case for strict tables to map FLOAT to REAL
             # Refs https://github.com/simonw/sqlite-utils/issues/644
             if strict and column_type_str == "FLOAT":
@@ -3057,7 +3057,10 @@ class Table(Queryable):
                     create_table_foreign_keys.append(fk_with_renamed_columns(fk))
 
         new_table_name = f"{self.name}_new_{tmp_suffix or os.urandom(6).hex()}"
-        current_column_pairs = list(self.columns_dict.items())
+        # Keep the declared SQLite type when rebuilding the table. Using
+        # columns_dict here loses information such as NUMERIC vs INTEGER and
+        # can coerce large integers to floats during the copy.
+        current_column_pairs = [(column.name, column.type) for column in self.columns]
         new_column_pairs = []
         copy_from_to = {column: column for column, _ in current_column_pairs}
         for name, type_ in current_column_pairs:
