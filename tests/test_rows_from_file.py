@@ -4,7 +4,7 @@ from io import BytesIO, StringIO
 
 import pytest
 
-from sqlite_utils.utils import Format, RowError, rows_from_file
+from sqlite_utils.utils import Format, RowError, RowsFromFileBadJSON, rows_from_file
 
 
 @pytest.mark.parametrize(
@@ -285,3 +285,18 @@ def test_rows_from_file_preserves_carriage_returns_in_quoted_fields(
     rows, detected_format = rows_from_file(BytesIO(file_bytes), format=expected_format)
     assert detected_format == expected_format
     assert list(rows) == expected_rows
+
+
+@pytest.mark.parametrize(
+    "input,format",
+    (
+        (b"[1, 2]", Format.JSON),
+        (b'[{"id": 1}, 2]', Format.JSON),
+        (b"1\n2\n", Format.NL),
+        (b'{"id": 1}\n2\n', Format.NL),
+    ),
+)
+def test_rows_from_file_rejects_non_object_rows(input, format):
+    with pytest.raises(RowsFromFileBadJSON, match="must be a JSON object"):
+        rows, _format = rows_from_file(BytesIO(input), format=format)
+        list(rows)
