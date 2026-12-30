@@ -936,6 +936,22 @@ def test_transform_any_column_from_strict_to_non_strict(fresh_db):
     )
 
 
+def test_transform_preserves_numeric_declared_types_and_integer_values(fresh_db):
+    fresh_db.execute(
+        "create table items (id integer primary key, flag boolean, amount numeric)"
+    )
+    fresh_db.execute("insert into items values (1, 1, 9007199254740993)")
+
+    fresh_db.table("items").transform(rename={"flag": "enabled"})
+
+    schema = fresh_db.table("items").schema.upper()
+    assert '"ENABLED" BOOLEAN' in schema
+    assert '"AMOUNT" NUMERIC' in schema
+    assert fresh_db.execute(
+        "select typeof(enabled), enabled, typeof(amount), amount from items"
+    ).fetchone() == ("integer", 1, "integer", 9007199254740993)
+
+
 @pytest.mark.parametrize(
     "indexes, transform_params",
     [
