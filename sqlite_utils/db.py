@@ -3075,9 +3075,12 @@ class Table(Queryable):
             )
 
         if pk is DEFAULT:
+            existing_pks = self.pks if not self.use_rowid else []
+            if any(pk_name in drop for pk_name in existing_pks):
+                # Dropping any of its columns drops the whole primary key
+                existing_pks = []
             pks_renamed = tuple(
-                rename.get(pk_name) or pk_name
-                for pk_name in (self.pks if not self.use_rowid else [])
+                rename.get(pk_name) or pk_name for pk_name in existing_pks
             )
             if len(pks_renamed) == 1:
                 pk = pks_renamed[0]

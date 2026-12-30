@@ -1881,6 +1881,8 @@ To drop columns, pass them in the ``drop=`` set:
     # Drop the 'age' column:
     table.transform(drop={"age"})
 
+If you drop a column that is part of the primary key, the whole primary key is removed and the table becomes a ``rowid`` table. Pass ``pk=`` in the same call to set a new primary key.
+
 .. _python_api_transform_change_primary_keys:
 
 Changing primary keys
