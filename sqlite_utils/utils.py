@@ -189,6 +189,16 @@ def column_affinity(column_type: str) -> type:
     return float
 
 
+def _has_numeric_or_no_affinity(column_type: str) -> bool:
+    "Is this a declared type that column_affinity() cannot represent exactly?"
+    column_type = column_type.upper().strip()
+    if column_type == "":
+        return True
+    return column_affinity(column_type) is float and not any(
+        name in column_type for name in ("REAL", "FLOA", "DOUB")
+    )
+
+
 def decode_base64_values(doc: dict[str, Any]) -> dict[str, Any]:
     # Looks for '{"$base64": true..., "encoded": ...}' values and decodes them
     to_fix = [

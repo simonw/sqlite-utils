@@ -937,6 +937,61 @@ def test_transform_any_column_from_strict_to_non_strict(fresh_db):
 
 
 @pytest.mark.parametrize(
+    "declared_type, value, expected_typeof",
+    (
+        ("BOOLEAN", 1, "integer"),
+        ("DATETIME", 1767052800, "integer"),
+        ("DECIMAL(10,2)", 5, "integer"),
+        ("DECIMAL(10,2)", 5.25, "real"),
+        # This integer cannot be represented exactly as a float
+        ("NUMERIC", 9007199254740993, "integer"),
+        ('"my type]"', 1, "integer"),
+        # No declared type
+        ("", 5, "integer"),
+        ("", 2.5, "real"),
+        ("", "5", "text"),
+    ),
+)
+def test_transform_keeps_numeric_and_untyped_columns(
+    fresh_db, declared_type, value, expected_typeof
+):
+    fresh_db.execute(
+        f"create table items (id integer primary key, value {declared_type}, name text)"
+    )
+    fresh_db.execute("insert into items values (1, ?, 'one')", [value])
+    table = fresh_db["items"]
+    type_before = table.columns[1].type
+
+    table.transform(rename={"value": "renamed"}, types={"name": str})
+
+    assert table.columns[1].name == "renamed"
+    assert table.columns[1].type == type_before
+    assert fresh_db.execute(
+        "select typeof(renamed), renamed from items"
+    ).fetchone() == (expected_typeof, value)
+
+
+def test_transform_can_change_type_of_numeric_and_untyped_columns(fresh_db):
+    fresh_db.execute("create table items (active boolean, size)")
+    fresh_db.execute("insert into items values (1, 5)")
+    fresh_db["items"].transform(types={"active": int, "size": str})
+    assert fresh_db["items"].schema == (
+        'CREATE TABLE "items" (\n   "active" INTEGER,\n   "size" TEXT\n)'
+    )
+    assert fresh_db.execute("select active, size from items").fetchone() == (1, "5")
+
+
+def test_add_foreign_key_does_not_change_values_in_numeric_columns(fresh_db):
+    fresh_db["owners"].insert({"id": 1}, pk="id")
+    fresh_db.execute("create table dogs (owner_id integer, vaccinated boolean)")
+    fresh_db.execute("insert into dogs values (1, 1)")
+    fresh_db["dogs"].add_foreign_key("owner_id", "owners", "id")
+    assert fresh_db.execute(
+        "select typeof(vaccinated), vaccinated from dogs"
+    ).fetchone() == ("integer", 1)
+
+
+@pytest.mark.parametrize(
     "indexes, transform_params",
     [
         ([["name"]], {"types": {"age": str}}),
