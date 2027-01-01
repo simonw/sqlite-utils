@@ -177,3 +177,53 @@ def test_convert_repeated_callables_with_same_name(fresh_db):
         "state": "California!",
         "country": "United States?",
     }
+
+
+def test_convert_failure_rolls_back_new_output_column(fresh_db):
+    table = fresh_db.table("items")
+    table.insert_all([{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id")
+
+    with pytest.raises(Exception):
+        table.convert("number", int, output="converted", output_type=int, drop=True)
+
+    assert "converted" not in table.columns_dict
+    assert list(table.rows) == [
+        {"id": 1, "number": "12"},
+        {"id": 2, "number": "invalid"},
+    ]
+
+
+def test_convert_failure_rolls_back_new_output_column_in_outer_transaction(fresh_db):
+    table = fresh_db.table("items")
+    table.insert_all([{"id": 1, "number": "12"}, {"id": 2, "number": "invalid"}], pk="id")
+
+    with fresh_db.atomic():
+        table.insert({"id": 3, "number": "99"})
+        with pytest.raises(Exception):
+            table.convert("number", int, output="converted", output_type=int, drop=True)
+
+    assert "converted" not in table.columns_dict
+    assert list(table.rows) == [
+        {"id": 1, "number": "12"},
+        {"id": 2, "number": "invalid"},
+        {"id": 3, "number": "99"},
+    ]
+
+def test_convert_output_where_references_new_column(fresh_db):
+    table = fresh_db["measurements"]
+    table.insert_all([{"id": 1, "raw": "12"}, {"id": 2, "raw": "23"}], pk="id")
+
+    table.convert("raw", int, output="parsed", output_type=int, where="parsed IS NULL")
+    assert list(table.rows) == [
+        {"id": 1, "raw": "12", "parsed": 12},
+        {"id": 2, "raw": "23", "parsed": 23},
+    ]
+
+    table.insert({"id": 3, "raw": "45", "parsed": None})
+    table.update(1, {"raw": "999"})
+    table.convert("raw", int, output="parsed", output_type=int, where="parsed IS NULL")
+    assert list(table.rows) == [
+        {"id": 1, "raw": "999", "parsed": 12},
+        {"id": 2, "raw": "23", "parsed": 23},
+        {"id": 3, "raw": "45", "parsed": 45},
+    ]
