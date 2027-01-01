@@ -20,6 +20,7 @@ from sqlite_utils.db import (
     NoView,
     OperationalError,
     Table,
+    TransactionError,
     View,
 )
 from sqlite_utils.utils import hash_record, sqlite3
@@ -1864,3 +1865,25 @@ def test_insert_numpy_booleans(fresh_db, create_first):
         "select enabled, typeof(enabled) from flags order by rowid"
     ).fetchall() == [(1, "integer"), (0, "integer")]
     assert table.count_where("enabled = 1") == 1
+
+
+def test_vacuum_refuses_to_run_in_a_transaction(fresh_db):
+    # https://github.com/simonw/sqlite-utils/issues/479
+    table = fresh_db.table("data").insert({"id": 1})
+    fresh_db.begin()
+    table.insert({"id": 2})
+    with pytest.raises(TransactionError, match="vacuum.*transaction is open"):
+        fresh_db.vacuum()
+    # The transaction is still open, so it can still be rolled back
+    fresh_db.rollback()
+    assert [row["id"] for row in table.rows] == [1]
+    fresh_db.vacuum()
+
+
+def test_vacuum_inside_atomic_rolls_back(fresh_db):
+    table = fresh_db.table("data").insert({"id": 1})
+    with pytest.raises(TransactionError):
+        with fresh_db.atomic():
+            table.insert({"id": 2})
+            fresh_db.vacuum()
+    assert [row["id"] for row in table.rows] == [1]

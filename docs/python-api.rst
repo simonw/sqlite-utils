@@ -437,6 +437,7 @@ Prefer ``db.atomic()`` or ``db.begin()``, ``db.commit()`` and ``db.rollback()`` 
 Some related safeguards to be aware of:
 
 - ``db.enable_wal()`` and ``db.disable_wal()`` raise a ``sqlite_utils.db.TransactionError`` if called while a transaction is open, because changing the journal mode would commit it as a side effect.
+- ``db.vacuum()`` raises a ``sqlite_utils.db.TransactionError`` if called while a transaction is open, because SQLite cannot run VACUUM inside one. Commit or roll back first.
 - ``table.transform()`` raises a ``sqlite_utils.db.TransactionError`` if called while a transaction is open with ``PRAGMA foreign_keys`` enabled and the table is referenced by foreign keys with destructive ``ON DELETE`` actions, because the pragma cannot be turned off mid-transaction to protect those referencing rows - see :ref:`python_api_transform_foreign_keys_transactions`.
 - Closing the database - explicitly with ``db.close()``, or by exiting a ``with Database(...) as db:`` block - rolls back any transaction that is still open, see :ref:`python_api_close`.
 
@@ -3244,6 +3245,8 @@ You can optimize your database by running VACUUM against it like so:
 .. code-block:: python
 
     Database("my_database.db").vacuum()
+
+SQLite cannot run VACUUM inside a transaction. Calling this method while a transaction is open - inside a ``db.atomic()`` block, for example - raises a ``sqlite_utils.db.TransactionError`` and leaves that transaction open.
 
 .. note::
     In the CLI: :ref:`sqlite-utils vacuum <cli_vacuum>`
