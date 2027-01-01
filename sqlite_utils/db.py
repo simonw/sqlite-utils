@@ -1234,7 +1234,8 @@ class Database:
     def _ensure_no_open_transaction(self, operation: str) -> None:
         # Changing journal mode assigns conn.isolation_level, which commits
         # any open transaction as a side effect - breaking the rollback
-        # guarantee of atomic() and of user-managed transactions
+        # guarantee of atomic() and of user-managed transactions. VACUUM cannot
+        # run inside a transaction at all.
         if self.conn.in_transaction:
             raise TransactionError(
                 f"{operation} cannot be used while a transaction is open"
@@ -2036,10 +2037,13 @@ class Database:
                     existing_indexes.add(fk_columns)
 
     def vacuum(self) -> None:
-        "Run a SQLite ``VACUUM`` against the database."
-        if self.conn.in_transaction:
-            # VACUUM cannot run inside a transaction; commit pending work first.
-            self.conn.commit()
+        """
+        Run a SQLite ``VACUUM`` against the database.
+
+        :raises TransactionError: if called while a transaction is open -
+          SQLite cannot run ``VACUUM`` inside a transaction
+        """
+        self._ensure_no_open_transaction("vacuum()")
         self.execute("VACUUM;")
 
     def analyze(self, name: str | None = None) -> None:
