@@ -2131,6 +2131,17 @@ Pass ``--pk`` more than once for a compound primary key that covers multiple col
 
 You can specify columns that should be NOT NULL using ``--not-null colname``. You can specify default values for columns using ``--default colname defaultvalue``.
 
+Use one or more ``--check`` options to add table-level SQLite CHECK constraints. Each option accepts a SQL expression. SQLite rejects inserts or updates when an expression evaluates to zero:
+
+.. code-block:: bash
+
+    sqlite-utils create-table people.db people \
+        age integer \
+        --check 'age >= 0' \
+        --check 'age <= 120'
+
+These constraints are applied when a table is created or replaced. They cannot currently be added to an existing table using ``--transform``.
+
 .. code-block:: bash
 
     sqlite-utils create-table mydb.db mytable \

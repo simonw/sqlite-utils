@@ -1773,6 +1773,12 @@ def create_database(path, enable_wal, init_spatialite, load_extension):
     help="Column, other table, other column to set as a foreign key",
 )
 @click.option(
+    "--check",
+    "checks",
+    multiple=True,
+    help="SQL CHECK expression to enforce on every row",
+)
+@click.option(
     "--ignore",
     is_flag=True,
     help="If table already exists, do nothing",
@@ -1802,6 +1808,7 @@ def create_table(
     not_null,
     default,
     fk,
+    checks,
     ignore,
     replace,
     transform,
@@ -1845,6 +1852,8 @@ def create_table(
         kwargs["defaults"] = dict(default)
     if fk:
         kwargs["foreign_keys"] = list(fk)
+    if checks:
+        kwargs["checks"] = list(checks)
     kwargs.update(ignore=ignore, replace=replace, transform=transform)
     if strict:
         kwargs["strict"] = True

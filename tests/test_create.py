@@ -1481,6 +1481,36 @@ def test_create(fresh_db):
     )
 
 
+def test_create_table_with_checks(fresh_db):
+    checks = ["age >= 0", "age <= 120"]
+    table = fresh_db.create_table("people", {"age": int}, checks=checks)
+
+    assert "CHECK (age >= 0)" in table.schema
+    assert "CHECK (age <= 120)" in table.schema
+    table.insert({"age": 36})
+
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        table.insert({"age": -1})
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        table.insert({"age": 121})
+
+
+def test_table_create_with_single_check_expression(fresh_db):
+    table = fresh_db.table("people").create({"age": int}, checks="age > 0")
+
+    assert "CHECK (age > 0)" in table.schema
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        table.insert({"age": 0})
+
+
+def test_create_checks_with_transform_raises(fresh_db):
+    fresh_db.create_table("people", {"age": int})
+    with pytest.raises(ValueError, match="checks cannot be used with transform=True"):
+        fresh_db.create_table(
+            "people", {"age": int}, checks=["age > 0"], transform=True
+        )
+
+
 def test_create_if_not_exists(fresh_db):
     fresh_db.table("t").create({"id": int})
     # This should error

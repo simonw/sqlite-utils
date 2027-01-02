@@ -819,6 +819,17 @@ The ``transform=True`` option will update the table schema if any of the followi
 
 Changes to ``foreign_keys=`` are not currently detected and applied by ``transform=True``.
 
+Pass a list of SQL expressions to ``checks=`` to add table-level SQLite CHECK constraints:
+
+.. code-block:: python
+
+    db.table("cats").create(
+        {"age": int},
+        checks=["age >= 0", "age <= 120"],
+    )
+
+SQLite rejects inserts or updates when a CHECK expression evaluates to zero. These expressions are SQL fragments, so only use values from trusted sources. The ``checks=`` argument applies when creating or replacing a table; it cannot currently be combined with ``transform=True`` for an existing table.
+
 You can pass ``strict=True`` to create a table in ``STRICT`` mode:
 
 .. code-block:: python
