@@ -1227,6 +1227,33 @@ def test_transform_preserves_autoincrement_and_sequence(fresh_db):
 
 
 @pytest.mark.parametrize(
+    "create_sql",
+    [
+        "CREATE TABLE entries (id INTEGER, value TEXT, PRIMARY KEY (id AUTOINCREMENT))",
+        "CREATE TABLE entries (id INTEGER, value TEXT, CONSTRAINT pk_entries PRIMARY KEY (id ASC AUTOINCREMENT))",
+        "CREATE TABLE entries (ID INTEGER, value TEXT, PRIMARY KEY (id AUTOINCREMENT))",
+    ],
+)
+def test_transform_preserves_table_level_autoincrement_and_sequence(
+    fresh_db, create_sql
+):
+    fresh_db.execute(create_sql)
+    entries = fresh_db.table("entries")
+    pk_col = entries.pks[0]
+    entries.insert_all(({"value": "one"}, {"value": "two"}))
+    entries.delete(2)
+
+    entries.transform(rename={"value": "label"})
+
+    assert "PRIMARY KEY AUTOINCREMENT" in entries.schema
+    entries.insert({"label": "three"})
+    assert list(entries.rows) == [
+        {pk_col: 1, "label": "one"},
+        {pk_col: 3, "label": "three"},
+    ]
+
+
+@pytest.mark.parametrize(
     "new_type,expected_value,expected_type",
     [
         (int, 42, int),
