@@ -5779,6 +5779,16 @@ class View(Queryable):
                 raise
 
 
+def _json_default(value: object) -> object:
+    "Used by json.dumps() for values that JSON cannot represent"
+    if np is not None:
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        if isinstance(value, (np.integer, np.floating, np.bool_)):
+            return cast(Any, value).item()
+    return repr(value)
+
+
 def jsonify_if_needed(value: object) -> object:
     if isinstance(value, decimal.Decimal):
         return float(value)
@@ -5786,9 +5796,9 @@ def jsonify_if_needed(value: object) -> object:
         # sqlite3 would otherwise store the raw buffer as a BLOB
         return cast(Any, value).item()
     if np is not None and isinstance(value, np.ndarray):
-        return json.dumps(value.tolist(), default=repr, ensure_ascii=False)
+        return json.dumps(value.tolist(), default=_json_default, ensure_ascii=False)
     if isinstance(value, (dict, list, tuple)):
-        return json.dumps(value, default=repr, ensure_ascii=False)
+        return json.dumps(value, default=_json_default, ensure_ascii=False)
     elif isinstance(value, (datetime.time, datetime.date, datetime.datetime)):
         return value.isoformat()
     elif isinstance(value, (datetime.timedelta, uuid.UUID)):
