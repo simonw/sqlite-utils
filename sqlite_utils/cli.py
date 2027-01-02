@@ -2120,18 +2120,20 @@ def _identifier_key(name):
 
 def _check_memory_input_names(paths, names):
     "Refuse inputs where a file name and a positional alias mean different tables."
+    alias_owners = {}
+    for index in range(len(names)):
+        alias_owners[_identifier_key("t{}".format(index + 1))] = (
+            index,
+            "t{}".format(index + 1),
+        )
+        if index == 0:
+            alias_owners[_identifier_key("t")] = (0, "t")
     conflicts = []
     for owner, name in enumerate(names):
-        key = _identifier_key(name)
-        for index in range(len(names)):
-            if index == owner:
-                continue
-            aliases = ["t{}".format(index + 1)]
-            if index == 0:
-                aliases.append("t")
-            for alias in aliases:
-                if _identifier_key(alias) == key:
-                    conflicts.append((name, owner, index, alias))
+        found = alias_owners.get(_identifier_key(name))
+        if found is None or found[0] == owner:
+            continue
+        conflicts.append((name, owner, found[0], found[1]))
     if not conflicts:
         return
     raise click.ClickException(
