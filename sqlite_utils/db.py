@@ -1444,6 +1444,7 @@ class Database:
         extracts: dict[str, str] | list[str] | None = None,
         if_not_exists: bool = False,
         strict: bool = False,
+        checks: Iterable[str] | str | None = None,
         _checks: Iterable[Check] | None = None,
         _column_comments: Mapping[str, ColumnComments] | None = None,
         _autoincrement: str | None = None,
@@ -1465,6 +1466,7 @@ class Database:
         :param extracts: List or dictionary of columns to be extracted during inserts, see :ref:`python_api_extracts`
         :param if_not_exists: Use ``CREATE TABLE IF NOT EXISTS``
         :param strict: Apply STRICT mode to table
+        :param checks: SQL expressions for table-level CHECK constraints
         """
         if hash_id_columns and (hash_id is None):
             hash_id = "id"
@@ -1502,10 +1504,14 @@ class Database:
             resolve_casing(name, columns): collation
             for name, collation in (_column_collations or {}).items()
         }
-        checks = list(_checks or ())
+        checks_to_add = list(_checks or ())
+        check_expressions = (
+            [checks] if isinstance(checks, str) else (checks or ())
+        )
+        checks_to_add.extend(Check(check) for check in check_expressions)
         checks_by_column: dict[str, list[Check]] = {}
         table_checks: list[Check] = []
-        for check in checks:
+        for check in checks_to_add:
             if check.column:
                 column = resolve_casing(check.column, columns)
                 if column not in columns:
@@ -1727,6 +1733,7 @@ class Database:
         ignore: bool = False,
         transform: bool = False,
         strict: bool = False,
+        checks: Iterable[str] | str | None = None,
     ) -> "Table":
         """
         Create a table with the specified name and the specified ``{column_name: type}`` columns.
@@ -1748,7 +1755,13 @@ class Database:
         :param ignore: Silently do nothing if table already exists
         :param transform: If table already exists transform it to fit the specified schema
         :param strict: Apply STRICT mode to table
+        :param checks: SQL expressions for table-level CHECK constraints
         """
+        if checks is not None:
+            checks = (checks,) if isinstance(checks, str) else tuple(checks)
+        # CHECK constraints are only applied when a table is created or replaced.
+        if checks and transform and self[name].exists() and not replace and not ignore:
+            raise ValueError("checks cannot be used with transform=True")
         # Transform table to match the new definition if table already exists:
         if self[name].exists():
             if ignore:
@@ -1835,6 +1848,7 @@ class Database:
             extracts=extracts,
             if_not_exists=if_not_exists,
             strict=strict,
+            checks=checks,
         )
         self.execute(sql)
         return self.table(
@@ -2567,6 +2581,7 @@ class Table(Queryable):
         ignore: bool = False,
         transform: bool = False,
         strict: bool | Default | None = DEFAULT,
+        checks: Iterable[str] | str | None = None,
     ) -> "Table":
         """
         Create a table with the specified columns.
@@ -2587,6 +2602,7 @@ class Table(Queryable):
         :param ignore: Silently do nothing if table already exists
         :param transform: If table already exists transform it to fit the specified schema
         :param strict: Apply STRICT mode to table
+        :param checks: SQL expressions for table-level CHECK constraints
         """
         # Resolve defaults from _defaults (issue #655)
         pk = self.value_or_default("pk", pk)
@@ -2640,6 +2656,7 @@ class Table(Queryable):
                 ignore=ignore,
                 transform=transform,
                 strict=cast(bool, strict),
+                checks=checks,
             )
         return self
 

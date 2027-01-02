@@ -1431,6 +1431,34 @@ def test_create_table(args, schema):
         assert schema == db.table("t").schema
 
 
+def test_create_table_check_constraints():
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        result = runner.invoke(
+            cli.cli,
+            [
+                "create-table",
+                "test.db",
+                "people",
+                "age",
+                "integer",
+                "--check",
+                "age >= 0",
+                "--check",
+                "age <= 120",
+            ],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0
+        db = Database("test.db")
+        table = db.table("people")
+        assert "CHECK (age >= 0)" in table.schema
+        assert "CHECK (age <= 120)" in table.schema
+        table.insert({"age": 30})
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+            table.insert({"age": -1})
+
+
 def test_create_table_foreign_key():
     runner = CliRunner()
     creates = (

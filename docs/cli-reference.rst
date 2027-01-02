@@ -982,6 +982,7 @@ See :ref:`cli_create_table`.
       --default <TEXT TEXT>...  Default value that should be set for a column
       --fk <TEXT TEXT TEXT>...  Column, other table, other column to set as a
                                 foreign key
+      --check TEXT              SQL CHECK expression to enforce on every row
       --ignore                  If table already exists, do nothing
       --replace                 If table already exists, replace it
       --transform               If table already exists, try to transform the schema
