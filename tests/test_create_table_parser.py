@@ -145,6 +145,38 @@ def test_virtual_table_has_no_checks():
             "CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT CHECK(value != 'AUTOINCREMENT'))",
             None,
         ),
+        (
+            "CREATE TABLE t(id INTEGER, value TEXT, PRIMARY KEY (id AUTOINCREMENT))",
+            "id",
+        ),
+        (
+            'CREATE TABLE t("quoted id" INTEGER, value TEXT, PRIMARY KEY ("quoted id" AUTOINCREMENT))',
+            "quoted id",
+        ),
+        (
+            "CREATE TABLE t(id INTEGER, value TEXT, CONSTRAINT pk_t PRIMARY KEY (id ASC AUTOINCREMENT) ON CONFLICT ABORT)",
+            "id",
+        ),
+        (
+            "CREATE TABLE t(id INTEGER, value TEXT, PRIMARY KEY (id COLLATE BINARY DESC AUTOINCREMENT))",
+            "id",
+        ),
+        (
+            'CREATE TABLE t("autoincrement" INTEGER, value TEXT, PRIMARY KEY ("autoincrement"))',
+            None,
+        ),
+        (
+            'CREATE TABLE t("autoincrement" INTEGER, value TEXT, PRIMARY KEY ("autoincrement" AUTOINCREMENT))',
+            "autoincrement",
+        ),
+        (
+            "CREATE TABLE t(id INTEGER, value TEXT, PRIMARY KEY (id))",
+            None,
+        ),
+        (
+            "CREATE TABLE t(id INTEGER, other INTEGER, PRIMARY KEY (id, other))",
+            None,
+        ),
     ],
 )
 def test_parse_autoincrement(sql, expected):

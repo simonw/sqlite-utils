@@ -582,6 +582,25 @@ def parse_checks(create_sql: str) -> list[Check]:
     return checks
 
 
+def _table_primary_key_autoincrement(tokens: list[_Token], index: int) -> str | None:
+    if (
+        index + 2 >= len(tokens)
+        or not tokens[index + 1].is_keyword("KEY")
+        or tokens[index + 2].text != "("
+    ):
+        return None
+    close = _matching_paren(tokens, index + 2)
+    inner = tokens[index + 3 : close]
+    if (
+        len(inner) >= 2
+        and inner[0].kind in ("word", "identifier", "string")
+        and inner[-1].is_keyword("AUTOINCREMENT")
+        and not any(token.text == "," for token in inner)
+    ):
+        return _unquote(inner[0].text)
+    return None
+
+
 def parse_autoincrement(create_sql: str) -> str | None:
     """Return the AUTOINCREMENT column from a valid CREATE TABLE statement."""
     body_info = _table_body(create_sql)
@@ -592,12 +611,24 @@ def parse_autoincrement(create_sql: str) -> str | None:
         item_tokens = _meaningful(_lex(item))
         if not item_tokens:
             continue
-        head = item_tokens[0]
-        if (
-            head.kind == "word" and head.text.upper() in _TABLE_CONSTRAINT_KEYWORDS
-        ) or head.is_keyword("CONSTRAINT"):
+        item_index = 0
+        if item_tokens[item_index].is_keyword("CONSTRAINT"):
+            if len(item_tokens) < 2:
+                raise ParseError("CONSTRAINT is missing its name")
+            item_index = 2
+        head = item_tokens[item_index] if item_index < len(item_tokens) else None
+        if head and head.is_keyword("PRIMARY"):
+            column = _table_primary_key_autoincrement(item_tokens, item_index)
+            if column is not None:
+                return column
             continue
-        column = _unquote(head.text)
+        if (
+            head
+            and head.kind == "word"
+            and head.text.upper() in _TABLE_CONSTRAINT_KEYWORDS
+        ) or item_tokens[0].is_keyword("CONSTRAINT"):
+            continue
+        column = _unquote(item_tokens[0].text)
         index = 1
         while index < len(item_tokens):
             token = item_tokens[index]
