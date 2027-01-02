@@ -911,6 +911,39 @@ def test_insert_list_nested_unicode(fresh_db):
     assert row[1] == '{"key1": {"nested": ["cømplex"]}}'
 
 
+def test_insert_numpy_arrays_as_json(fresh_db):
+    # Reported via https://github.com/simonw/datasette-lite/issues/114
+    np = pytest.importorskip("numpy")
+    fresh_db.table("test").insert(
+        {"id": 1, "data": np.array([[1, 2], [3, 4]])}, pk="id"
+    )
+    row = fresh_db.execute("select id, data from test").fetchone()
+    assert row[0] == 1
+    assert [[1, 2], [3, 4]] == json.loads(row[1])
+    assert fresh_db.table("test").columns_dict == {"id": int, "data": str}
+
+
+def test_insert_nested_numpy_values_as_json(fresh_db):
+    # A nested list column read from Parquet is an array of arrays
+    np = pytest.importorskip("numpy")
+    ragged = np.empty(2, dtype=object)
+    ragged[0] = np.array([1, 2])
+    ragged[1] = np.array([3])
+    fresh_db.table("test").insert(
+        {
+            "ragged": ragged,
+            "in_dict": {"array": np.array([1.5]), "scalar": np.int64(3)},
+            "in_list": [np.array([True, False]), "text"],
+        }
+    )
+    row = next(fresh_db.table("test").rows)
+    assert {key: json.loads(value) for key, value in row.items()} == {
+        "ragged": [[1, 2], [3]],
+        "in_dict": {"array": [1.5], "scalar": 3},
+        "in_list": [[True, False], "text"],
+    }
+
+
 def test_insert_uuid(fresh_db):
     uuid4 = uuid.uuid4()
     fresh_db.table("test").insert({"uuid": uuid4})
